@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import {
   X,
   Key,
@@ -19,27 +19,67 @@ import {
   Search,
   Shield,
   Flame,
+  Trash2,
 } from "lucide-react";
 import { useTheme } from "next-themes";
+import { parseSafeResponse, getClientErrorMessage } from "@/lib/clientUtils";
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
+interface SettingsPayload {
+  isApiKeySet: boolean;
+  apiKeyMasked: string;
+  isTavilyKeySet?: boolean;
+  tavilyKeyMasked?: string;
+  isBraveKeySet?: boolean;
+  braveKeyMasked?: string;
+  isFirecrawlKeySet?: boolean;
+  firecrawlKeyMasked?: string;
+  searchProvider?: string;
+  model: string;
+  fallbackModels?: string[];
+  error?: string;
+}
+
+interface TestKeyPayload {
+  success?: boolean;
+  message?: string;
+  error?: string;
+}
+
 const PRESET_MODELS = [
+  { label: "OpenRouter Free Auto Router (Recommended Free)", value: "openrouter/free" },
+  { label: "Baidu ERNIE 5.5 Flash (Free - Tool Calling Verified)", value: "baidu/ernie-5.5-flash-preview:free" },
   { label: "NVIDIA Nemotron 3.5 Lightning (Free - Tool Calling Verified)", value: "nvidia/nemotron-3.5-lightning:free" },
+  { label: "InclusionAI Ling 3.2 Flash (Free)", value: "inclusionai/ling-3.2-flash:free" },
   { label: "Google Gemma 4 31B (Free)", value: "google/gemma-4-31b-it:free" },
   { label: "OpenRouter Auto Router", value: "openrouter/auto" },
-  { label: "DeepSeek V3 / Chat (Fast & Accurate)", value: "deepseek/deepseek-chat" },
-  { label: "Unbiased Pareto (200B+ Model)", value: "unbiased/pareto" },
+  { label: "DeepSeek V3 / Chat (Paid)", value: "deepseek/deepseek-chat" },
   { label: "Claude 3.5 Sonnet (Paid)", value: "anthropic/claude-3.5-sonnet" },
   { label: "GPT-4o Mini (Paid)", value: "openai/gpt-4o-mini" },
 ];
 
+const DEFAULT_FALLBACK_TEXT = [
+  "openrouter/free",
+  "baidu/ernie-5.5-flash-preview:free",
+  "nvidia/nemotron-3.5-lightning:free",
+  "inclusionai/ling-3.2-flash:free",
+  "google/gemma-4-31b-it:free",
+  "openrouter/auto",
+].join("\n");
+
+const emptySubscribe = () => () => {};
+
 export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const { theme, setTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 
   // OpenRouter State
   const [apiKeyMasked, setApiKeyMasked] = useState("");
@@ -55,6 +95,7 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [tavilyKeyMasked, setTavilyKeyMasked] = useState("");
   const [isTavilyKeySet, setIsTavilyKeySet] = useState(false);
   const [newTavilyKey, setNewTavilyKey] = useState("");
+  const [clearTavily, setClearTavily] = useState(false);
   const [testingTavilyKey, setTestingTavilyKey] = useState(false);
   const [testTavilyResult, setTestTavilyResult] = useState<{ success: boolean; message: string } | null>(null);
 
@@ -62,6 +103,7 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [braveKeyMasked, setBraveKeyMasked] = useState("");
   const [isBraveKeySet, setIsBraveKeySet] = useState(false);
   const [newBraveKey, setNewBraveKey] = useState("");
+  const [clearBrave, setClearBrave] = useState(false);
   const [testingBraveKey, setTestingBraveKey] = useState(false);
   const [testBraveResult, setTestBraveResult] = useState<{ success: boolean; message: string } | null>(null);
 
@@ -69,11 +111,12 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [firecrawlKeyMasked, setFirecrawlKeyMasked] = useState("");
   const [isFirecrawlKeySet, setIsFirecrawlKeySet] = useState(false);
   const [newFirecrawlKey, setNewFirecrawlKey] = useState("");
+  const [clearFirecrawl, setClearFirecrawl] = useState(false);
   const [testingFirecrawlKey, setTestingFirecrawlKey] = useState(false);
   const [testFirecrawlResult, setTestFirecrawlResult] = useState<{ success: boolean; message: string } | null>(null);
 
   // Model & Cascade States
-  const [model, setModel] = useState("unbiased/pareto");
+  const [model, setModel] = useState("baidu/ernie-5.5-flash-preview:free");
   const [customModel, setCustomModel] = useState("");
   const [isCustom, setIsCustom] = useState(false);
   const [fallbackText, setFallbackText] = useState("");
@@ -84,28 +127,27 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setMounted(true);
-    if (isOpen) {
-      fetchSettings();
-    }
-  }, [isOpen]);
+    if (!isOpen) return;
+    let ignore = false;
 
-  const fetchSettings = async () => {
-    try {
-      const res = await fetch("/api/settings");
-      if (res.ok) {
-        const data = await res.json();
+    fetch("/api/settings")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: SettingsPayload | null) => {
+        if (ignore || !data) return;
         setIsApiKeySet(data.isApiKeySet);
         setApiKeyMasked(data.apiKeyMasked);
 
         setIsTavilyKeySet(Boolean(data.isTavilyKeySet));
         setTavilyKeyMasked(data.tavilyKeyMasked || "");
+        setClearTavily(false);
 
         setIsBraveKeySet(Boolean(data.isBraveKeySet));
         setBraveKeyMasked(data.braveKeyMasked || "");
+        setClearBrave(false);
 
         setIsFirecrawlKeySet(Boolean(data.isFirecrawlKeySet));
         setFirecrawlKeyMasked(data.firecrawlKeyMasked || "");
+        setClearFirecrawl(false);
 
         setSearchProvider(data.searchProvider || "auto");
 
@@ -122,97 +164,41 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
         if (Array.isArray(data.fallbackModels)) {
           setFallbackText(data.fallbackModels.join("\n"));
         }
-      }
-    } catch (err) {
-      console.error("Failed to load settings", err);
-    }
-  };
+      })
+      .catch((err) => {
+        console.error("Failed to load settings", err);
+      });
 
-  const handleTestKey = async () => {
-    setTestingKey(true);
-    setTestResult(null);
+    return () => {
+      ignore = true;
+    };
+  }, [isOpen]);
+
+  const runProviderTest = async (
+    type: "openrouter" | "tavily" | "brave" | "firecrawl",
+    keyValue: string,
+    setBusy: (v: boolean) => void,
+    setResult: (v: { success: boolean; message: string } | null) => void,
+    defaultFailLabel: string
+  ) => {
+    setBusy(true);
+    setResult(null);
     try {
       const res = await fetch("/api/settings/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "openrouter", apiKey: newApiKey.trim() || undefined }),
+        body: JSON.stringify({ type, apiKey: keyValue.trim() || undefined }),
       });
-      const data = await res.json();
+      const data = await parseSafeResponse<TestKeyPayload>(res, `Test ${type}`);
       if (res.ok && data.success) {
-        setTestResult({ success: true, message: data.message });
+        setResult({ success: true, message: data.message || "Verified!" });
       } else {
-        setTestResult({ success: false, message: data.error || "Key validation failed." });
+        setResult({ success: false, message: data.error || defaultFailLabel });
       }
-    } catch (err: any) {
-      setTestResult({ success: false, message: err?.message || "Connection failed." });
+    } catch (err: unknown) {
+      setResult({ success: false, message: getClientErrorMessage(err, "Connection failed.") });
     } finally {
-      setTestingKey(false);
-    }
-  };
-
-  const handleTestTavilyKey = async () => {
-    setTestingTavilyKey(true);
-    setTestTavilyResult(null);
-    try {
-      const res = await fetch("/api/settings/test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "tavily", apiKey: newTavilyKey.trim() || undefined }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setTestTavilyResult({ success: true, message: data.message });
-      } else {
-        setTestTavilyResult({ success: false, message: data.error || "Tavily validation failed." });
-      }
-    } catch (err: any) {
-      setTestTavilyResult({ success: false, message: err?.message || "Connection failed." });
-    } finally {
-      setTestingTavilyKey(false);
-    }
-  };
-
-  const handleTestBraveKey = async () => {
-    setTestingBraveKey(true);
-    setTestBraveResult(null);
-    try {
-      const res = await fetch("/api/settings/test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "brave", apiKey: newBraveKey.trim() || undefined }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setTestBraveResult({ success: true, message: data.message });
-      } else {
-        setTestBraveResult({ success: false, message: data.error || "Brave Search validation failed." });
-      }
-    } catch (err: any) {
-      setTestBraveResult({ success: false, message: err?.message || "Connection failed." });
-    } finally {
-      setTestingBraveKey(false);
-    }
-  };
-
-  const handleTestFirecrawlKey = async () => {
-    setTestingFirecrawlKey(true);
-    setTestFirecrawlResult(null);
-    try {
-      const res = await fetch("/api/settings/test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "firecrawl", apiKey: newFirecrawlKey.trim() || undefined }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setTestFirecrawlResult({ success: true, message: data.message });
-      } else {
-        setTestFirecrawlResult({ success: false, message: data.error || "Firecrawl validation failed." });
-      }
-    } catch (err: any) {
-      setTestFirecrawlResult({ success: false, message: err?.message || "Connection failed." });
-    } finally {
-      setTestingFirecrawlKey(false);
+      setBusy(false);
     }
   };
 
@@ -241,22 +227,16 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           apiKey: newApiKey.trim() || undefined,
-          tavilyApiKey: newTavilyKey.trim() || undefined,
-          braveApiKey: newBraveKey.trim() || undefined,
-          firecrawlApiKey: newFirecrawlKey.trim() || undefined,
+          tavilyApiKey: clearTavily ? "" : newTavilyKey.trim() || undefined,
+          braveApiKey: clearBrave ? "" : newBraveKey.trim() || undefined,
+          firecrawlApiKey: clearFirecrawl ? "" : newFirecrawlKey.trim() || undefined,
           searchProvider,
           model: activeModel,
           fallbackModels: parsedFallbacks,
         }),
       });
 
-      const resText = await res.text();
-      let data: any = {};
-      try {
-        data = JSON.parse(resText);
-      } catch {
-        data = { error: `Server error (${res.status})` };
-      }
+      const data = await parseSafeResponse<SettingsPayload>(res, "Save Settings");
 
       if (res.ok) {
         setIsApiKeySet(data.isApiKeySet);
@@ -264,12 +244,15 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
 
         setIsTavilyKeySet(Boolean(data.isTavilyKeySet));
         setTavilyKeyMasked(data.tavilyKeyMasked || "");
+        setClearTavily(false);
 
         setIsBraveKeySet(Boolean(data.isBraveKeySet));
         setBraveKeyMasked(data.braveKeyMasked || "");
+        setClearBrave(false);
 
         setIsFirecrawlKeySet(Boolean(data.isFirecrawlKeySet));
         setFirecrawlKeyMasked(data.firecrawlKeyMasked || "");
+        setClearFirecrawl(false);
 
         setSearchProvider(data.searchProvider || "auto");
 
@@ -285,8 +268,8 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       } else {
         setError(data.error || "Failed to save settings.");
       }
-    } catch (err: any) {
-      setError(err.message || "An error occurred.");
+    } catch (err: unknown) {
+      setError(getClientErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -311,8 +294,9 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             <h2 className="font-sans font-bold text-xl">App Settings</h2>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 rounded-full hover:bg-[var(--color-rule)]/50 text-[var(--color-ink)]/60 hover:text-[var(--color-ink)] transition-colors"
+            className="p-2 rounded-full hover:bg-[var(--color-rule)]/50 text-[var(--color-ink)]/60 hover:text-[var(--color-ink)] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -320,7 +304,7 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
 
         {/* Content */}
         <form onSubmit={handleSave} className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
-          {/* API Key Section */}
+          {/* OpenRouter API Key Section */}
           <div className="space-y-3">
             <label className="flex items-center gap-2 font-sans font-bold text-sm text-[var(--color-ink)]">
               <Key className="w-4 h-4 text-[var(--color-primary)]" />
@@ -345,7 +329,15 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={handleTestKey}
+                  onClick={() =>
+                    runProviderTest(
+                      "openrouter",
+                      newApiKey,
+                      setTestingKey,
+                      setTestResult,
+                      "Key validation failed."
+                    )
+                  }
                   disabled={testingKey || (!isApiKeySet && !newApiKey.trim())}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-primary)]/40 bg-[var(--color-primary)]/10 hover:bg-[var(--color-primary)]/20 text-[var(--color-primary)] text-xs font-semibold transition-all disabled:opacity-40 cursor-pointer"
                 >
@@ -418,14 +410,27 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               </a>
             </div>
 
-            {isTavilyKeySet ? (
+            {isTavilyKeySet && !clearTavily ? (
               <div className="flex items-center justify-between p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-xs font-mono">
                 <span className="text-[var(--color-ink)]/70">Active Tavily Key:</span>
-                <span className="font-bold text-cyan-600 dark:text-cyan-400 tracking-wider">{tavilyKeyMasked}</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-cyan-600 dark:text-cyan-400 tracking-wider">{tavilyKeyMasked}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClearTavily(true);
+                      setNewTavilyKey("");
+                    }}
+                    className="text-red-500 hover:text-red-600 p-0.5 cursor-pointer"
+                    title="Clear saved Tavily key (click Save to apply)"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="p-2 rounded-xl bg-neutral-500/10 border border-neutral-500/20 text-xs text-[var(--color-ink)]/60 font-sans">
-                No Tavily key set.
+                {clearTavily ? "Key marked for removal (Save to confirm)." : "No Tavily key set."}
               </div>
             )}
 
@@ -433,14 +438,25 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               <input
                 type="password"
                 value={newTavilyKey}
-                onChange={(e) => setNewTavilyKey(e.target.value)}
+                onChange={(e) => {
+                  setNewTavilyKey(e.target.value);
+                  if (e.target.value) setClearTavily(false);
+                }}
                 placeholder={isTavilyKeySet ? "Enter new key to replace existing..." : "tvly-..."}
                 className="w-full px-4 py-2.5 text-sm font-mono border border-[var(--color-rule)] rounded-xl bg-[var(--color-bg)] text-[var(--color-ink)] focus:outline-none focus:ring-2 focus:ring-cyan-500 placeholder:text-[var(--color-ink)]/30"
               />
               <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={handleTestTavilyKey}
+                  onClick={() =>
+                    runProviderTest(
+                      "tavily",
+                      newTavilyKey,
+                      setTestingTavilyKey,
+                      setTestTavilyResult,
+                      "Tavily validation failed."
+                    )
+                  }
                   disabled={testingTavilyKey || (!isTavilyKeySet && !newTavilyKey.trim())}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 text-xs font-semibold transition-all disabled:opacity-40 cursor-pointer"
                 >
@@ -478,14 +494,27 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               </a>
             </div>
 
-            {isBraveKeySet ? (
+            {isBraveKeySet && !clearBrave ? (
               <div className="flex items-center justify-between p-2.5 rounded-xl bg-orange-500/10 border border-orange-500/30 text-xs font-mono">
                 <span className="text-[var(--color-ink)]/70">Active Brave Key:</span>
-                <span className="font-bold text-orange-600 dark:text-orange-400 tracking-wider">{braveKeyMasked}</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-orange-600 dark:text-orange-400 tracking-wider">{braveKeyMasked}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClearBrave(true);
+                      setNewBraveKey("");
+                    }}
+                    className="text-red-500 hover:text-red-600 p-0.5 cursor-pointer"
+                    title="Clear saved Brave key (click Save to apply)"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="p-2 rounded-xl bg-neutral-500/10 border border-neutral-500/20 text-xs text-[var(--color-ink)]/60 font-sans">
-                No Brave Search key set.
+                {clearBrave ? "Key marked for removal (Save to confirm)." : "No Brave Search key set."}
               </div>
             )}
 
@@ -493,14 +522,25 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               <input
                 type="password"
                 value={newBraveKey}
-                onChange={(e) => setNewBraveKey(e.target.value)}
+                onChange={(e) => {
+                  setNewBraveKey(e.target.value);
+                  if (e.target.value) setClearBrave(false);
+                }}
                 placeholder={isBraveKeySet ? "Enter new key to replace existing..." : "BSA..."}
                 className="w-full px-4 py-2.5 text-sm font-mono border border-[var(--color-rule)] rounded-xl bg-[var(--color-bg)] text-[var(--color-ink)] focus:outline-none focus:ring-2 focus:ring-orange-500 placeholder:text-[var(--color-ink)]/30"
               />
               <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={handleTestBraveKey}
+                  onClick={() =>
+                    runProviderTest(
+                      "brave",
+                      newBraveKey,
+                      setTestingBraveKey,
+                      setTestBraveResult,
+                      "Brave Search validation failed."
+                    )
+                  }
                   disabled={testingBraveKey || (!isBraveKeySet && !newBraveKey.trim())}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-orange-500/40 bg-orange-500/10 hover:bg-orange-500/20 text-orange-600 dark:text-orange-400 text-xs font-semibold transition-all disabled:opacity-40 cursor-pointer"
                 >
@@ -538,14 +578,27 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               </a>
             </div>
 
-            {isFirecrawlKeySet ? (
+            {isFirecrawlKeySet && !clearFirecrawl ? (
               <div className="flex items-center justify-between p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs font-mono">
                 <span className="text-[var(--color-ink)]/70">Active Firecrawl Key:</span>
-                <span className="font-bold text-rose-600 dark:text-rose-400 tracking-wider">{firecrawlKeyMasked}</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-rose-600 dark:text-rose-400 tracking-wider">{firecrawlKeyMasked}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClearFirecrawl(true);
+                      setNewFirecrawlKey("");
+                    }}
+                    className="text-red-500 hover:text-red-600 p-0.5 cursor-pointer"
+                    title="Clear saved Firecrawl key (click Save to apply)"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="p-2 rounded-xl bg-neutral-500/10 border border-neutral-500/20 text-xs text-[var(--color-ink)]/60 font-sans">
-                No Firecrawl key set.
+                {clearFirecrawl ? "Key marked for removal (Save to confirm)." : "No Firecrawl key set."}
               </div>
             )}
 
@@ -553,14 +606,25 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               <input
                 type="password"
                 value={newFirecrawlKey}
-                onChange={(e) => setNewFirecrawlKey(e.target.value)}
+                onChange={(e) => {
+                  setNewFirecrawlKey(e.target.value);
+                  if (e.target.value) setClearFirecrawl(false);
+                }}
                 placeholder={isFirecrawlKeySet ? "Enter new key to replace existing..." : "fc-..."}
                 className="w-full px-4 py-2.5 text-sm font-mono border border-[var(--color-rule)] rounded-xl bg-[var(--color-bg)] text-[var(--color-ink)] focus:outline-none focus:ring-2 focus:ring-rose-500 placeholder:text-[var(--color-ink)]/30"
               />
               <div className="flex items-center justify-between flex-wrap gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={handleTestFirecrawlKey}
+                  onClick={() =>
+                    runProviderTest(
+                      "firecrawl",
+                      newFirecrawlKey,
+                      setTestingFirecrawlKey,
+                      setTestFirecrawlResult,
+                      "Firecrawl validation failed."
+                    )
+                  }
                   disabled={testingFirecrawlKey || (!isFirecrawlKeySet && !newFirecrawlKey.trim())}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-semibold transition-all disabled:opacity-40 cursor-pointer"
                 >
@@ -615,7 +679,7 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                 type="text"
                 value={customModel}
                 onChange={(e) => setCustomModel(e.target.value)}
-                placeholder="e.g. meta-llama/llama-3.3-70b-instruct:free"
+                placeholder="e.g. nvidia/nemotron-3.5-lightning:free"
                 className="w-full px-4 py-3 text-sm font-mono border border-[var(--color-rule)] rounded-xl bg-[var(--color-bg)] text-[var(--color-ink)] focus:outline-none focus:ring-2 focus:ring-[var(--color-secondary)] placeholder:text-[var(--color-ink)]/30 mt-2"
               />
             )}
@@ -635,9 +699,7 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               </label>
               <button
                 type="button"
-                onClick={() =>
-                  setFallbackText("unbiased/pareto\ndeepseek/deepseek-chat\nopenrouter/auto")
-                }
+                onClick={() => setFallbackText(DEFAULT_FALLBACK_TEXT)}
                 className="text-xs text-[var(--color-primary)] hover:underline flex items-center gap-1 font-medium cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -646,14 +708,14 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             </div>
 
             <p className="text-xs text-[var(--color-ink)]/60 leading-relaxed">
-              If the primary model rate-limits, errors, or fails to output structured JSON, the 3-agent research swarm automatically cascades through these backup models in order:
+              If the primary model rate-limits, errors, or fails to output structured JSON, the research agent automatically cascades through these backup models in order:
             </p>
 
             <textarea
-              rows={3}
+              rows={4}
               value={fallbackText}
               onChange={(e) => setFallbackText(e.target.value)}
-              placeholder="one model per line, e.g.&#10;deepseek/deepseek-chat&#10;meta-llama/llama-3.3-70b-instruct:free&#10;openrouter/auto"
+              placeholder="one model per line, e.g.&#10;openrouter/free&#10;baidu/ernie-5.5-flash-preview:free&#10;nvidia/nemotron-3.5-lightning:free"
               className="w-full px-4 py-3 text-xs font-mono border border-[var(--color-rule)] rounded-xl bg-[var(--color-bg)] text-[var(--color-ink)] focus:outline-none focus:ring-2 focus:ring-emerald-500 placeholder:text-[var(--color-ink)]/30 leading-relaxed"
             />
           </div>

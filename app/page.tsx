@@ -5,6 +5,13 @@ import SearchBox from "@/components/SearchBox";
 import FileUpload from "@/components/FileUpload";
 import Link from "next/link";
 import { ArrowRight, Sparkles, BookOpen, Atom } from "lucide-react";
+import { formatUtcDate } from "@/lib/clientUtils";
+
+interface RecentTopicItem {
+  slug: string;
+  display_name: string;
+  last_updated: string;
+}
 
 const SUGGESTED_TOPICS = [
   { label: "Tomato Cultivation", category: "Agriculture", icon: "🌱" },
@@ -17,17 +24,22 @@ const SUGGESTED_TOPICS = [
 
 export default function Home() {
   const [fileId, setFileId] = useState<number | null>(null);
-  const [selectedTopic, setSelectedTopic] = useState("");
-  const [recentTopics, setRecentTopics] = useState<any[]>([]);
+  const [topic, setTopic] = useState("");
+  const [recentTopics, setRecentTopics] = useState<RecentTopicItem[]>([]);
 
   useEffect(() => {
+    let active = true;
     fetch("/api/topics")
-      .then((res) => res.json())
-      .then((data) => {
-        if (Array.isArray(data)) {
-          setRecentTopics(data.slice(0, 3));
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data: unknown) => {
+        if (active && Array.isArray(data)) {
+          setRecentTopics((data as RecentTopicItem[]).slice(0, 3));
         }
-      });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
@@ -57,7 +69,7 @@ export default function Home() {
         <div className="bg-[var(--color-surface)] border border-[var(--color-rule)] rounded-3xl p-6 sm:p-10 shadow-2xl shadow-[var(--color-primary)]/5 relative overflow-hidden">
           <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-bl from-[var(--color-accent)]/10 to-transparent rounded-bl-full -z-10"></div>
 
-          <SearchBox fileId={fileId} selectedTopic={selectedTopic} />
+          <SearchBox fileId={fileId} topic={topic} onTopicChange={setTopic} />
 
           {/* Quick Discovery Topic Pills */}
           <div className="mt-6 pt-6 border-t border-[var(--color-rule)]/40">
@@ -69,7 +81,7 @@ export default function Home() {
                 <button
                   key={t.label}
                   type="button"
-                  onClick={() => setSelectedTopic(t.label)}
+                  onClick={() => setTopic(t.label)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[var(--color-rule)] bg-[var(--color-bg)]/80 hover:bg-[var(--color-primary)]/10 hover:border-[var(--color-primary)]/40 text-xs font-semibold text-[var(--color-ink)]/80 hover:text-[var(--color-primary)] transition-all cursor-pointer"
                 >
                   <span>{t.icon}</span>
@@ -105,10 +117,10 @@ export default function Home() {
               </Link>
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {recentTopics.map((topic, i) => (
+              {recentTopics.map((item, i) => (
                 <Link
-                  key={topic.slug}
-                  href={`/dashboard/${topic.slug}`}
+                  key={item.slug}
+                  href={`/dashboard/${item.slug}`}
                   className="group relative block bg-[var(--color-surface)] border border-[var(--color-rule)] p-6 rounded-2xl hover:-translate-y-1.5 transition-all duration-300 hover:shadow-xl hover:shadow-[var(--color-secondary)]/10 overflow-hidden"
                 >
                   <div
@@ -119,11 +131,11 @@ export default function Home() {
                     }`}
                   ></div>
                   <h3 className="font-sans font-bold text-lg text-[var(--color-ink)] capitalize truncate group-hover:text-[var(--color-primary)] transition-colors">
-                    {topic.display_name}
+                    {item.display_name}
                   </h3>
                   <div className="flex items-center justify-between mt-4">
                     <p className="font-mono text-xs text-[var(--color-ink)]/50 font-medium">
-                      {new Date(topic.last_updated).toLocaleDateString()}
+                      {formatUtcDate(item.last_updated)}
                     </p>
                     <div className="w-8 h-8 rounded-full bg-[var(--color-bg)] flex items-center justify-center group-hover:bg-[var(--color-primary)]/10 transition-colors">
                       <ArrowRight className="w-4 h-4 text-[var(--color-ink)]/50 group-hover:text-[var(--color-primary)]" />

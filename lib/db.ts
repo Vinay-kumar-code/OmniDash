@@ -1,12 +1,18 @@
 import Database from 'better-sqlite3';
 import path from 'path';
-import fs from 'fs';
 
 // Define the database path
 const dbPath = path.join(process.cwd(), 'omnidash.db');
 
 // Initialize the database connection
-const db = new Database(dbPath, { verbose: console.log });
+const db = new Database(
+  dbPath,
+  process.env.DEBUG_SQL === '1' ? { verbose: console.log } : undefined
+);
+
+// Enable WAL mode and busy timeout for concurrent reads/writes
+db.pragma('journal_mode = WAL');
+db.pragma('busy_timeout = 5000');
 
 // Initialize the schema if it doesn't exist
 db.exec(`
@@ -52,8 +58,5 @@ db.exec(`
     value TEXT NOT NULL
   );
 `);
-
-// Enable WAL mode for better concurrency and performance
-db.pragma('journal_mode = WAL');
 
 export default db;

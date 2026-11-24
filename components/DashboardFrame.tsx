@@ -1,19 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import { useTheme } from "next-themes";
+
+const emptySubscribe = () => () => {};
 
 export default function DashboardFrame({ html }: { html: string }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
   const [frameHeight, setFrameHeight] = useState(1200);
   const { resolvedTheme } = useTheme();
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  // Sync theme changes instantly into iframe without reloading srcDoc
+  // Sync theme changes instantly into iframe without mutating srcDoc / reloading iframe
   useEffect(() => {
     if (!mounted || !iframeRef.current) return;
     try {
@@ -39,6 +41,15 @@ export default function DashboardFrame({ html }: { html: string }) {
     } catch {}
   }, []);
 
+  useEffect(() => {
+    const iframe = iframeRef.current;
+    return () => {
+      try {
+        iframe?.contentWindow?.removeEventListener("resize", updateIframeHeight);
+      } catch {}
+    };
+  }, [updateIframeHeight]);
+
   const handleIframeLoad = () => {
     try {
       const iframe = iframeRef.current;
@@ -51,15 +62,18 @@ export default function DashboardFrame({ html }: { html: string }) {
         setTimeout(updateIframeHeight, 1200);
 
         if (iframe.contentWindow) {
+          iframe.contentWindow.removeEventListener("resize", updateIframeHeight);
           iframe.contentWindow.addEventListener("resize", updateIframeHeight);
         }
       }
     } catch {}
   };
 
-  const wrappedHtml = `
+  // Memoize srcDoc purely on html so toggling theme does NOT recreate srcDoc or reload the iframe
+  const wrappedHtml = useMemo(
+    () => `
     <!DOCTYPE html>
-    <html class="${resolvedTheme === 'dark' ? 'dark' : 'light'}">
+    <html class="light">
       <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -85,7 +99,9 @@ export default function DashboardFrame({ html }: { html: string }) {
         ${html}
       </body>
     </html>
-  `;
+  `,
+    [html]
+  );
 
   return (
     <div className="w-full h-full min-h-screen bg-[var(--color-bg)] transition-colors">
@@ -94,7 +110,7 @@ export default function DashboardFrame({ html }: { html: string }) {
           ref={iframeRef}
           srcDoc={wrappedHtml}
           onLoad={handleIframeLoad}
-          sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-scripts"
+          sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
           style={{ height: `${frameHeight}px` }}
           className="w-full border-none bg-transparent transition-all duration-200"
           title="OmniDash Intelligence Dashboard"

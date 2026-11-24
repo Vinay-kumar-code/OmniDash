@@ -18,6 +18,10 @@ export interface SearchCredentials {
   searchProvider?: string;
 }
 
+export interface SearchOptions {
+  exactQuery?: boolean;
+}
+
 export interface WebResearchResult {
   topic: string;
   title: string;
@@ -29,15 +33,37 @@ export interface WebResearchResult {
   engineUsed: "tavily" | "brave" | "firecrawl" | "wikipedia_ddg";
 }
 
+function getErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  return "Unknown error";
+}
+
+/**
+ * Strips inline HTML tags (like Brave's <strong>...</strong> highlight markup),
+ * decodes HTML entities, and collapses whitespace cleanly.
+ */
+function cleanSnippetText(raw: string): string {
+  if (!raw) return "";
+  const withoutTags = raw.replace(/<[^>]+>/g, " ");
+  const decoded = unescapeHtml(withoutTags);
+  return decoded
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
  * Searches real-time web intelligence using configured search providers
  * (Tavily, Brave Search, Firecrawl) with resilient Wikipedia and DuckDuckGo fallbacks.
  */
 export async function searchWebForTopic(
   topic: string,
-  credentialsOrTavilyKey?: string | SearchCredentials
+  credentialsOrTavilyKey?: string | SearchCredentials,
+  options?: SearchOptions
 ): Promise<WebResearchResult> {
   const trimmed = topic.trim();
+  const exactQuery = Boolean(options?.exactQuery);
   const sources: Array<{ title: string; url: string }> = [];
   const snippets: string[] = [];
   let summary = "";
@@ -48,14 +74,16 @@ export async function searchWebForTopic(
   const creds: SearchCredentials =
     typeof credentialsOrTavilyKey === "string"
       ? { tavilyApiKey: credentialsOrTavilyKey }
-      : (credentialsOrTavilyKey || {});
+      : credentialsOrTavilyKey || {};
 
   const tavilyKey = (creds.tavilyApiKey || getTavilyApiKey()).trim();
   const braveKey = (creds.braveApiKey || getBraveApiKey()).trim();
   const firecrawlKey = (creds.firecrawlApiKey || getFirecrawlApiKey()).trim();
-  const preferredEngine = (creds.searchProvider || getSearchProviderPreference() || "auto").trim().toLowerCase();
+  const preferredEngine = (creds.searchProvider || getSearchProviderPreference() || "auto")
+    .trim()
+    .toLowerCase();
 
-  // Build query variants for specific terms (e.g. festivals)
+  // Build query variants for Wikipedia lookup (handles cultural synonyms)
   const queriesToTry: string[] = [];
   if (/chaviti|chaturthi/i.test(trimmed)) {
     queriesToTry.push("Ganesh Chaturthi", "Vinayaka Chaturthi", trimmed);
@@ -66,66 +94,17 @@ export async function searchWebForTopic(
   // Pre-fetch Wikipedia encyclopedic summary concurrently
   const wikiPromise = fetchWikipediaData(queriesToTry);
 
-  // Strategy 1: Explicit engine selection or Auto cascaded execution
+  const allowExternalProviders = preferredEngine !== "wikipedia_ddg";
   let searchEngineRan = false;
 
-  // 1A. Brave Search (if preferred or Auto without Tavily)
-  if (
-    (preferredEngine === "brave" && braveKey) ||
-    (preferredEngine === "auto" && !tavilyKey && braveKey)
-  ) {
-    console.log(`[WebResearchAgent] Querying Brave Search API for "${trimmed}"...`);
-    const braveResult = await fetchBraveSearch(trimmed, braveKey);
-    if (braveResult && braveResult.snippets.length > 0) {
-      engineUsed = "brave";
-      searchEngineRan = true;
-      for (const snip of braveResult.snippets) snippets.push(snip);
-      for (const src of braveResult.sources) {
-        if (!sources.some((s) => s.url === src.url)) sources.push(src);
-      }
-    }
-  }
-
-  // 1B. Firecrawl Search (if preferred or Auto without Tavily/Brave)
-  if (
-    !searchEngineRan &&
-    ((preferredEngine === "firecrawl" && firecrawlKey) ||
-      (preferredEngine === "auto" && !tavilyKey && !braveKey && firecrawlKey))
-  ) {
-    console.log(`[WebResearchAgent] Querying Firecrawl API for "${trimmed}"...`);
-    const firecrawlResult = await fetchFirecrawlSearch(trimmed, firecrawlKey);
-    if (firecrawlResult && firecrawlResult.snippets.length > 0) {
-      engineUsed = "firecrawl";
-      searchEngineRan = true;
-      for (const snip of firecrawlResult.snippets) snippets.push(snip);
-      for (const src of firecrawlResult.sources) {
-        if (!sources.some((s) => s.url === src.url)) sources.push(src);
-      }
-    }
-  }
-
-  // 1C. Tavily Search (if preferred or Auto default when key available)
-  if (!searchEngineRan && (preferredEngine === "tavily" || preferredEngine === "auto") && tavilyKey) {
-    console.log(`[WebResearchAgent] Querying Tavily AI Search for "${trimmed}"...`);
-    const tavilyResult = await fetchTavilySearch(trimmed, tavilyKey);
-    if (tavilyResult && (tavilyResult.snippets.length > 0 || tavilyResult.answer)) {
-      engineUsed = "tavily";
-      searchEngineRan = true;
-      if (tavilyResult.answer) {
-        summary = tavilyResult.answer;
-      }
-      for (const snip of tavilyResult.snippets) snippets.push(snip);
-      for (const src of tavilyResult.sources) {
-        if (!sources.some((s) => s.url === src.url)) sources.push(src);
-      }
-    }
-  }
-
-  // 1D. Cascaded fallback to any other configured keys if primary yielded nothing
-  if (!searchEngineRan) {
-    if (braveKey && preferredEngine !== "brave") {
-      console.log(`[WebResearchAgent] Cascading to Brave Search for "${trimmed}"...`);
-      const braveResult = await fetchBraveSearch(trimmed, braveKey);
+  if (allowExternalProviders) {
+    // 1A. Brave Search (if explicitly preferred or Auto without Tavily)
+    if (
+      (preferredEngine === "brave" && braveKey) ||
+      (preferredEngine === "auto" && !tavilyKey && braveKey)
+    ) {
+      console.log(`[WebResearchAgent] Querying Brave Search API for "${trimmed}"...`);
+      const braveResult = await fetchBraveSearch(trimmed, braveKey, exactQuery);
       if (braveResult && braveResult.snippets.length > 0) {
         engineUsed = "brave";
         searchEngineRan = true;
@@ -136,9 +115,14 @@ export async function searchWebForTopic(
       }
     }
 
-    if (!searchEngineRan && firecrawlKey && preferredEngine !== "firecrawl") {
-      console.log(`[WebResearchAgent] Cascading to Firecrawl Search for "${trimmed}"...`);
-      const firecrawlResult = await fetchFirecrawlSearch(trimmed, firecrawlKey);
+    // 1B. Firecrawl Search (if preferred or Auto without Tavily/Brave)
+    if (
+      !searchEngineRan &&
+      ((preferredEngine === "firecrawl" && firecrawlKey) ||
+        (preferredEngine === "auto" && !tavilyKey && !braveKey && firecrawlKey))
+    ) {
+      console.log(`[WebResearchAgent] Querying Firecrawl API for "${trimmed}"...`);
+      const firecrawlResult = await fetchFirecrawlSearch(trimmed, firecrawlKey, exactQuery);
       if (firecrawlResult && firecrawlResult.snippets.length > 0) {
         engineUsed = "firecrawl";
         searchEngineRan = true;
@@ -148,20 +132,91 @@ export async function searchWebForTopic(
         }
       }
     }
+
+    // 1C. Tavily Search (if preferred or Auto default when key available)
+    if (
+      !searchEngineRan &&
+      (preferredEngine === "tavily" || preferredEngine === "auto") &&
+      tavilyKey
+    ) {
+      console.log(`[WebResearchAgent] Querying Tavily AI Search for "${trimmed}"...`);
+      const tavilyResult = await fetchTavilySearch(trimmed, tavilyKey, exactQuery);
+      if (tavilyResult && (tavilyResult.snippets.length > 0 || tavilyResult.answer)) {
+        engineUsed = "tavily";
+        searchEngineRan = true;
+        if (tavilyResult.answer) {
+          summary = tavilyResult.answer;
+        }
+        for (const snip of tavilyResult.snippets) snippets.push(snip);
+        for (const src of tavilyResult.sources) {
+          if (!sources.some((s) => s.url === src.url)) sources.push(src);
+        }
+      }
+    }
+
+    // 1D. Cascaded fallback to other configured external keys if primary yielded nothing
+    if (!searchEngineRan) {
+      if (braveKey && preferredEngine !== "brave") {
+        console.log(`[WebResearchAgent] Cascading to Brave Search for "${trimmed}"...`);
+        const braveResult = await fetchBraveSearch(trimmed, braveKey, exactQuery);
+        if (braveResult && braveResult.snippets.length > 0) {
+          engineUsed = "brave";
+          searchEngineRan = true;
+          for (const snip of braveResult.snippets) snippets.push(snip);
+          for (const src of braveResult.sources) {
+            if (!sources.some((s) => s.url === src.url)) sources.push(src);
+          }
+        }
+      }
+
+      if (!searchEngineRan && firecrawlKey && preferredEngine !== "firecrawl") {
+        console.log(`[WebResearchAgent] Cascading to Firecrawl Search for "${trimmed}"...`);
+        const firecrawlResult = await fetchFirecrawlSearch(trimmed, firecrawlKey, exactQuery);
+        if (firecrawlResult && firecrawlResult.snippets.length > 0) {
+          engineUsed = "firecrawl";
+          searchEngineRan = true;
+          for (const snip of firecrawlResult.snippets) snippets.push(snip);
+          for (const src of firecrawlResult.sources) {
+            if (!sources.some((s) => s.url === src.url)) sources.push(src);
+          }
+        }
+      }
+
+      if (!searchEngineRan && tavilyKey && preferredEngine !== "tavily") {
+        console.log(`[WebResearchAgent] Cascading to Tavily AI Search for "${trimmed}"...`);
+        const tavilyResult = await fetchTavilySearch(trimmed, tavilyKey, exactQuery);
+        if (tavilyResult && (tavilyResult.snippets.length > 0 || tavilyResult.answer)) {
+          engineUsed = "tavily";
+          searchEngineRan = true;
+          if (tavilyResult.answer) {
+            summary = tavilyResult.answer;
+          }
+          for (const snip of tavilyResult.snippets) snippets.push(snip);
+          for (const src of tavilyResult.sources) {
+            if (!sources.some((s) => s.url === src.url)) sources.push(src);
+          }
+        }
+      }
+    }
   }
 
   // Await Wikipedia result to enrich definitions and canonical metadata
   try {
     const wiki = await wikiPromise;
     if (wiki) {
-      // Only adopt Wikipedia title, summary, and category if it is genuinely a close match or synonym
-      const cleanWiki = (wiki.title || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-      const cleanTopic = trimmed.toLowerCase().replace(/[^a-z0-9]/g, "");
-      const isWikiMatch = cleanWiki.includes(cleanTopic) || cleanTopic.includes(cleanWiki);
+      const cleanWiki = (wiki.title || "")
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]/gu, "");
+      const cleanTopic = trimmed.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+      const isWikiMatch =
+        cleanWiki.length >= 3 &&
+        cleanTopic.length >= 3 &&
+        (cleanWiki.includes(cleanTopic) || cleanTopic.includes(cleanWiki));
+
       if (isWikiMatch) {
         resolvedTitle = wiki.title;
-        if (!summary) {
-          summary = wiki.extract || "";
+        if (!summary && wiki.extract) {
+          summary = cleanSnippetText(wiki.extract);
         }
         if (wiki.url && !sources.some((s) => s.url === wiki.url)) {
           sources.push({ title: `${wiki.title || resolvedTitle} (Wikipedia)`, url: wiki.url });
@@ -171,24 +226,27 @@ export async function searchWebForTopic(
         }
       }
     }
-  } catch (err) {
-    console.warn("[WebResearchAgent] Wikipedia lookup warning:", err);
+  } catch (err: unknown) {
+    console.warn("[WebResearchAgent] Wikipedia lookup warning:", getErrorMessage(err));
   }
 
-  // 2. Final Fallback: Wikipedia + DuckDuckGo if no external engine provided snippets
+  // 2. Final Fallback: DuckDuckGo if no external engine provided snippets
   if (snippets.length === 0) {
     console.log(`[WebResearchAgent] Falling back to DuckDuckGo search for "${trimmed}"...`);
     engineUsed = "wikipedia_ddg";
     try {
       const ddgResult = await fetchDuckDuckGoSnippets(trimmed);
       for (const item of ddgResult) {
-        if (item.snippet) snippets.push(item.snippet);
+        if (item.snippet) snippets.push(cleanSnippetText(item.snippet));
         if (item.url && !sources.some((s) => s.url === item.url)) {
-          sources.push({ title: item.title || `${trimmed} Resource`, url: item.url });
+          sources.push({
+            title: cleanSnippetText(item.title) || `${trimmed} Resource`,
+            url: item.url,
+          });
         }
       }
-    } catch (err) {
-      console.warn("[WebResearchAgent] DuckDuckGo search error:", err);
+    } catch (err: unknown) {
+      console.warn("[WebResearchAgent] DuckDuckGo search error:", getErrorMessage(err));
     }
   }
 
@@ -228,17 +286,19 @@ export async function searchWebForTopic(
  */
 async function fetchBraveSearch(
   topic: string,
-  apiKey: string
+  apiKey: string,
+  exactQuery = false
 ): Promise<{
   snippets: string[];
   sources: Array<{ title: string; url: string }>;
 } | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
-
-    const query = `${topic} overview details facts`;
-    const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=7&result_filter=web`;
+    const query = exactQuery ? topic : `${topic} overview details facts`;
+    const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(
+      query
+    )}&count=7&result_filter=web`;
 
     const res = await fetch(url, {
       method: "GET",
@@ -248,7 +308,6 @@ async function fetchBraveSearch(
       },
       signal: controller.signal,
     });
-    clearTimeout(timer);
 
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
@@ -256,26 +315,37 @@ async function fetchBraveSearch(
       return null;
     }
 
-    const data = await res.json();
+    const data = (await res.json()) as {
+      web?: {
+        results?: Array<{
+          description?: string;
+          extra_snippets?: unknown[];
+          title?: string;
+          url?: string;
+        }>;
+      };
+    };
     const snippets: string[] = [];
     const sources: Array<{ title: string; url: string }> = [];
 
     const results = data.web?.results;
     if (Array.isArray(results)) {
       for (const item of results) {
-        if (item.description && item.description.trim().length > 30) {
-          snippets.push(unescapeHtml(item.description.trim()));
+        if (item.description) {
+          const cleaned = cleanSnippetText(item.description);
+          if (cleaned.length > 30) snippets.push(cleaned);
         }
         if (Array.isArray(item.extra_snippets)) {
           for (const extra of item.extra_snippets) {
-            if (typeof extra === "string" && extra.trim().length > 30) {
-              snippets.push(unescapeHtml(extra.trim()));
+            if (typeof extra === "string") {
+              const cleaned = cleanSnippetText(extra);
+              if (cleaned.length > 30) snippets.push(cleaned);
             }
           }
         }
         if (item.url && !sources.some((s) => s.url === item.url)) {
           sources.push({
-            title: unescapeHtml(item.title || `${topic} Source`),
+            title: cleanSnippetText(item.title || "") || `${topic} Source`,
             url: item.url,
           });
         }
@@ -283,9 +353,11 @@ async function fetchBraveSearch(
     }
 
     return { snippets, sources };
-  } catch (err: any) {
-    console.warn("[Brave Search Error]:", err?.message);
+  } catch (err: unknown) {
+    console.warn("[Brave Search Error]:", getErrorMessage(err));
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -294,15 +366,15 @@ async function fetchBraveSearch(
  */
 async function fetchFirecrawlSearch(
   topic: string,
-  apiKey: string
+  apiKey: string,
+  exactQuery = false
 ): Promise<{
   snippets: string[];
   sources: Array<{ title: string; url: string }>;
 } | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-
     const res = await fetch("https://api.firecrawl.dev/v1/search", {
       method: "POST",
       headers: {
@@ -310,7 +382,7 @@ async function fetchFirecrawlSearch(
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        query: `${topic} overview key facts guide`,
+        query: exactQuery ? topic : `${topic} overview key facts guide`,
         limit: 5,
         scrapeOptions: {
           formats: ["markdown"],
@@ -318,7 +390,6 @@ async function fetchFirecrawlSearch(
       }),
       signal: controller.signal,
     });
-    clearTimeout(timer);
 
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
@@ -326,15 +397,19 @@ async function fetchFirecrawlSearch(
       return null;
     }
 
-    const data = await res.json();
+    const data = (await res.json()) as {
+      data?: Array<{ description?: string; markdown?: string; title?: string; url?: string }>;
+      results?: Array<{ description?: string; markdown?: string; title?: string; url?: string }>;
+    };
     const snippets: string[] = [];
     const sources: Array<{ title: string; url: string }> = [];
 
     const items = data.data || data.results;
     if (Array.isArray(items)) {
       for (const item of items) {
-        if (item.description && item.description.trim().length > 30) {
-          snippets.push(unescapeHtml(item.description.trim()));
+        if (item.description) {
+          const cleaned = cleanSnippetText(item.description);
+          if (cleaned.length > 30) snippets.push(cleaned);
         } else if (item.markdown && item.markdown.trim().length > 40) {
           const cleanMd = item.markdown
             .replace(/[#*`_\[\]()]/g, " ")
@@ -345,7 +420,7 @@ async function fetchFirecrawlSearch(
 
         if (item.url && !sources.some((s) => s.url === item.url)) {
           sources.push({
-            title: unescapeHtml(item.title || `${topic} Source`),
+            title: cleanSnippetText(item.title || "") || `${topic} Source`,
             url: item.url,
           });
         }
@@ -353,9 +428,11 @@ async function fetchFirecrawlSearch(
     }
 
     return { snippets, sources };
-  } catch (err: any) {
-    console.warn("[Firecrawl Search Error]:", err?.message);
+  } catch (err: unknown) {
+    console.warn("[Firecrawl Search Error]:", getErrorMessage(err));
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -364,22 +441,22 @@ async function fetchFirecrawlSearch(
  */
 async function fetchTavilySearch(
   topic: string,
-  apiKey: string
+  apiKey: string,
+  exactQuery = false
 ): Promise<{
   answer?: string;
   snippets: string[];
   sources: Array<{ title: string; url: string }>;
 } | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
-
     const res = await fetch("https://api.tavily.com/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         api_key: apiKey,
-        query: `${topic} facts overview details`,
+        query: exactQuery ? topic : `${topic} facts overview details`,
         search_depth: "advanced",
         include_answer: true,
         include_raw_content: false,
@@ -387,7 +464,6 @@ async function fetchTavilySearch(
       }),
       signal: controller.signal,
     });
-    clearTimeout(timer);
 
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
@@ -395,18 +471,22 @@ async function fetchTavilySearch(
       return null;
     }
 
-    const data = await res.json();
+    const data = (await res.json()) as {
+      answer?: string;
+      results?: Array<{ content?: string; title?: string; url?: string }>;
+    };
     const snippets: string[] = [];
     const sources: Array<{ title: string; url: string }> = [];
 
     if (Array.isArray(data.results)) {
       for (const item of data.results) {
-        if (item.content && item.content.trim().length > 40) {
-          snippets.push(unescapeHtml(item.content.trim()));
+        if (item.content) {
+          const cleaned = cleanSnippetText(item.content);
+          if (cleaned.length > 40) snippets.push(cleaned);
         }
         if (item.url && !sources.some((s) => s.url === item.url)) {
           sources.push({
-            title: unescapeHtml(item.title || `${topic} Source`),
+            title: cleanSnippetText(item.title || "") || `${topic} Source`,
             url: item.url,
           });
         }
@@ -414,13 +494,15 @@ async function fetchTavilySearch(
     }
 
     return {
-      answer: data.answer ? unescapeHtml(data.answer.trim()) : undefined,
+      answer: data.answer ? cleanSnippetText(data.answer) : undefined,
       snippets,
       sources,
     };
-  } catch (err: any) {
-    console.warn("[Tavily Search Error]:", err?.message);
+  } catch (err: unknown) {
+    console.warn("[Tavily Search Error]:", getErrorMessage(err));
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -435,7 +517,7 @@ function unescapeHtml(str: string): string {
     .replace(/&#x27;/g, "'")
     .replace(/&#x2F;/g, "/")
     .replace(/&nbsp;/g, " ")
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)));
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCharCode(Number(dec)));
 }
 
 async function fetchWithTimeout(url: string, headers: HeadersInit, timeoutMs = 5000): Promise<Response> {
@@ -443,11 +525,9 @@ async function fetchWithTimeout(url: string, headers: HeadersInit, timeoutMs = 5
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { headers, signal: controller.signal });
-    clearTimeout(timer);
     return res;
-  } catch (err) {
+  } finally {
     clearTimeout(timer);
-    throw err;
   }
 }
 
@@ -462,18 +542,28 @@ async function fetchWikipediaData(queries: string[]): Promise<{
       const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
         q.replace(/\s+/g, "_")
       )}`;
-      const res = await fetchWithTimeout(summaryUrl, {
-        "User-Agent": "OmniDashAI/1.0 (web-research-agent)",
-      }, 5000);
+      const res = await fetchWithTimeout(
+        summaryUrl,
+        { "User-Agent": "OmniDashAI/1.0 (web-research-agent)" },
+        5000
+      );
 
       if (res.ok) {
-        const data = await res.json();
-        if (data.type === "standard" && data.extract) {
+        const data = (await res.json()) as {
+          type?: string;
+          title?: string;
+          extract?: string;
+          description?: string;
+          content_urls?: { desktop?: { page?: string } };
+        };
+        if (data.type === "standard" && data.extract && data.title) {
           return {
             title: data.title,
             extract: data.extract,
             description: data.description || "",
-            url: data.content_urls?.desktop?.page || `https://en.wikipedia.org/wiki/${encodeURIComponent(data.title)}`,
+            url:
+              data.content_urls?.desktop?.page ||
+              `https://en.wikipedia.org/wiki/${encodeURIComponent(data.title)}`,
           };
         }
       }
@@ -481,28 +571,43 @@ async function fetchWikipediaData(queries: string[]): Promise<{
       const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
         q
       )}&format=json&origin=*`;
-      const searchRes = await fetchWithTimeout(searchUrl, {
-        "User-Agent": "OmniDashAI/1.0 (web-research-agent)",
-      }, 4000);
+      const searchRes = await fetchWithTimeout(
+        searchUrl,
+        { "User-Agent": "OmniDashAI/1.0 (web-research-agent)" },
+        4000
+      );
 
       if (searchRes.ok) {
-        const searchData = await searchRes.json();
+        const searchData = (await searchRes.json()) as {
+          query?: { search?: Array<{ title?: string }> };
+        };
         const topHit = searchData.query?.search?.[0];
         if (topHit?.title) {
           const subUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
             topHit.title.replace(/\s+/g, "_")
           )}`;
-          const subRes = await fetchWithTimeout(subUrl, {
-            "User-Agent": "OmniDashAI/1.0 (web-research-agent)",
-          }, 4000);
+          const subRes = await fetchWithTimeout(
+            subUrl,
+            { "User-Agent": "OmniDashAI/1.0 (web-research-agent)" },
+            4000
+          );
           if (subRes.ok) {
-            const data = await subRes.json();
-            return {
-              title: data.title,
-              extract: data.extract || "",
-              description: data.description || "",
-              url: data.content_urls?.desktop?.page || `https://en.wikipedia.org/wiki/${encodeURIComponent(data.title)}`,
+            const data = (await subRes.json()) as {
+              title?: string;
+              extract?: string;
+              description?: string;
+              content_urls?: { desktop?: { page?: string } };
             };
+            if (data.title) {
+              return {
+                title: data.title,
+                extract: data.extract || "",
+                description: data.description || "",
+                url:
+                  data.content_urls?.desktop?.page ||
+                  `https://en.wikipedia.org/wiki/${encodeURIComponent(data.title)}`,
+              };
+            }
           }
         }
       }
@@ -511,13 +616,22 @@ async function fetchWikipediaData(queries: string[]): Promise<{
   return null;
 }
 
-async function fetchDuckDuckGoSnippets(query: string): Promise<Array<{ title: string; snippet: string; url: string }>> {
+async function fetchDuckDuckGoSnippets(
+  query: string
+): Promise<Array<{ title: string; snippet: string; url: string }>> {
   try {
-    const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
+    const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(
+      query
+    )}&format=json&no_html=1&skip_disambig=1`;
     const res = await fetchWithTimeout(url, { "User-Agent": "OmniDashAI/1.0" }, 4000);
     if (!res.ok) return [];
 
-    const data = await res.json();
+    const data = (await res.json()) as {
+      AbstractText?: string;
+      Heading?: string;
+      AbstractURL?: string;
+      RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+    };
     const results: Array<{ title: string; snippet: string; url: string }> = [];
 
     if (data.AbstractText) {
@@ -546,84 +660,74 @@ async function fetchDuckDuckGoSnippets(query: string): Promise<Array<{ title: st
   }
 }
 
-function categorizeFromDescription(description: string, summary: string): string {
-  const text = `${description} ${summary}`.toLowerCase();
-  // 1. Consumer Electronics, Hardware & Mobile Devices (Checked before gaming to avoid misclassifying phones with gaming screens)
-  if (/\b(smartphone|phone|mobile phone|realme|xiaomi|redmi|samsung|galaxy|iphone|pixel|oneplus|oppo|vivo|motorola|snapdragon|dimensity|mediatek|display|screen|amoled|oled|camera|mah|dart charge|fast charge|ram|storage|laptop|tablet|smartwatch|earbuds|headphones|gpu|cpu|processor|gadget)\b/i.test(text)) {
+function classifyTextDomain(text: string): string {
+  // 1. Consumer Electronics, Hardware & Mobile Devices (checked before gaming)
+  if (
+    /\b(smartphone|phone|mobile phone|realme|xiaomi|redmi|samsung|galaxy|iphone|pixel|oneplus|oppo|vivo|motorola|snapdragon|dimensity|mediatek|display|screen|amoled|oled|camera|mah|dart charge|fast charge|ram|storage|laptop|tablet|smartwatch|earbuds|headphones|gpu|cpu|processor|gadget)\b/i.test(
+      text
+    )
+  ) {
     return "Consumer Electronics & Technology";
   }
-  // 2. Culture & Festival (Checked before agriculture so harvest festivals aren't misclassified)
-  if (/\b(festival|celebration|observance|ritual|hindu festival|religious holiday|holiday|tradition|puja|pooja|chaviti|chaturthi|ganesh|diwali|holi|navratri|visarjan|durga puja|onam|pongal|eid|christmas)\b/i.test(text)) {
+  // 2. Culture & Festival (checked before agriculture)
+  if (
+    /\b(festival|celebration|observance|ritual|hindu festival|religious holiday|holiday|tradition\w*|puja|pooja|chaviti|chaturthi|ganesh|diwali|holi|navratri|visarjan|durga puja|onam|pongal|eid|christmas)\b/i.test(
+      text
+    )
+  ) {
     return "Culture & Festival";
   }
   // 3. Agriculture & Cultivation
-  if (/\b(crop|crops|cultivat|farm|farming|seed|seeds|soil|harvest|fertilizer|irrigation|yield|acre|pesticide|tomato|paddy|wheat|horticultur|agri\b|mandi|produce|botanical)\b/i.test(text)) {
+  if (
+    /\b(crop|crops|cultivat\w*|farm\w*|seed|seeds|soil|harvest\w*|fertilizer|irrigation|yield|acre|hectare|pesticide|tomato\w*|paddy|wheat|horticultur\w*|agri\w*|agronom\w*|mandi|botanical)\b/i.test(
+      text
+    )
+  ) {
     return "Agriculture & Cultivation";
   }
-  // 4. Gaming & Interactive Entertainment (Strict game title/gameplay keywords)
-  if (/\b(video game|action-adventure game|gameplay|role-playing game|rpg game|fps game|rockstar games|esport|nintendo switch|playstation exclusive|xbox series|gta\b|grand theft auto|stealth game|game studio)\b/i.test(text)) {
+  // 4. Gaming & Interactive Entertainment
+  if (
+    /\b(video game|action-adventure game|gameplay|role-playing game|rpg game|fps game|rockstar games|esport|nintendo switch|playstation exclusive|xbox series|gta\b|grand theft auto|stealth game|game studio)\b/i.test(
+      text
+    )
+  ) {
     return "Gaming & Entertainment";
   }
-  // 5. Nutrition & Biochemistry (Only when not agricultural crops)
-  if (/\b(retinol|rhodopsin|carotenoid|ascorbic|dietary allowance|rda|macronutrient|micronutrient|deficiency|hypervitaminosis|vitamin [a-z]|nutritional requirement)\b/i.test(text)) {
+  // 5. Nutrition & Biochemistry
+  if (
+    /\b(retinol|rhodopsin|carotenoid|ascorbic|dietary allowance|dietary intake|rda|macronutrient|micronutrient|deficiency|hypervitaminosis|vitamin [a-z]|nutritional requirement)\b/i.test(
+      text
+    )
+  ) {
     return "Nutrition & Biochemistry";
   }
   // 6. Quantum Technology
-  if (/quantum|qubit|superposition|quantum mechanics|decoherence|nisq/i.test(text)) {
+  if (/\b(quantum|qubit|superposition|quantum mechanics|decoherence|nisq)\b/i.test(text)) {
     return "Quantum Technology";
   }
   // 7. Technology & Computing
-  if (/software|programming|database|framework|computing|artificial intelligence|algorithm|cloud|api|neural network/i.test(text)) {
+  if (
+    /\b(software|programming|database|framework|computing|artificial intelligence|algorithm|cloud|api|neural network|machine learning|developer)\b/i.test(
+      text
+    )
+  ) {
     return "Technology & Computing";
   }
   // 8. History & Civilization
-  if (/war|battle|empire|civilization|dynasty|treaty|historical event/i.test(text)) {
+  if (/\b(war|battle|empire|civilization|dynasty|treaty|historical event|revolution|republic|ancient)\b/i.test(text)) {
     return "History & Civilization";
   }
   // 9. Business & Finance
-  if (/company|corporation|financial|market|currency|stock/i.test(text)) {
+  if (/\b(company|corporation|financial|market|currency|stock|valuation|revenue|invest|gdp|crypto)\b/i.test(text)) {
     return "Business & Finance";
   }
   return "General Knowledge";
 }
 
+function categorizeFromDescription(description: string, summary: string): string {
+  return classifyTextDomain(`${description} ${summary}`.toLowerCase());
+}
+
 function inferCategory(topic: string, summary: string, snippets: string[]): string {
-  const text = `${topic} ${summary} ${snippets.join(" ")}`.toLowerCase();
-  // 1. Consumer Electronics, Hardware & Mobile Devices (Checked before gaming)
-  if (/\b(smartphone|phone|mobile phone|realme|xiaomi|redmi|samsung|galaxy|iphone|pixel|oneplus|oppo|vivo|motorola|snapdragon|dimensity|mediatek|display|screen|amoled|oled|camera|mah|dart charge|fast charge|ram|storage|laptop|tablet|smartwatch|earbuds|headphones|gpu|cpu|processor|gadget)\b/i.test(text)) {
-    return "Consumer Electronics & Technology";
-  }
-  // 2. Culture & Festival (Checked before agriculture)
-  if (/\b(festival|pooja|puja|chaviti|chaturthi|ganesh|diwali|holi|navratri|visarjan|ritual|celebration|observance|durga puja|onam|pongal|eid|christmas)\b/i.test(text)) {
-    return "Culture & Festival";
-  }
-  // 3. Agriculture & Cultivation
-  if (/\b(crop|crops|cultivat|farm|farming|seed|seeds|soil|harvest|fertilizer|irrigation|yield|acre|pesticide|tomato|paddy|wheat|horticultur|agri\b|mandi|produce)\b/i.test(text)) {
-    return "Agriculture & Cultivation";
-  }
-  // 4. Gaming & Interactive Entertainment (Strict game title/gameplay keywords)
-  if (/\b(video game|action-adventure game|gameplay|role-playing game|rpg game|fps game|rockstar games|esport|nintendo switch|playstation exclusive|xbox series|gta\b|grand theft auto|stealth game|game studio)\b/i.test(text)) {
-    return "Gaming & Entertainment";
-  }
-  // 5. Nutrition & Biochemistry
-  if (/\b(retinol|carotenoid|rhodopsin|ascorbic|macronutrient|micronutrient|deficiency|hypervitaminosis|dietary intake|rda|vitamin [a-z]|nutritional requirement)\b/i.test(text)) {
-    return "Nutrition & Biochemistry";
-  }
-  // 6. Quantum Technology
-  if (/quantum|qubit|decoherence|superposition|nisq/i.test(text)) {
-    return "Quantum Technology";
-  }
-  // 7. Technology & Computing
-  if (/software|algorithm|cloud|api|database|neural network|machine learning|framework|developer/i.test(text)) {
-    return "Technology & Computing";
-  }
-  // 8. History & Civilization
-  if (/war|battle|revolution|republic|empire|ancient|treaty/i.test(text)) {
-    return "History & Civilization";
-  }
-  // 9. Business & Finance
-  if (/stock|market|valuation|revenue|invest|gdp|crypto/i.test(text)) {
-    return "Business & Finance";
-  }
-  return "General Knowledge";
+  return classifyTextDomain(`${topic} ${summary} ${snippets.join(" ")}`.toLowerCase());
 }

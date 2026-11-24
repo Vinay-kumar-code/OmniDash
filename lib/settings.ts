@@ -1,21 +1,38 @@
 import db from "./db";
 
+export const DEFAULT_PRIMARY_MODEL = "baidu/ernie-5.5-flash-preview:free";
+
+export const VALID_SEARCH_PROVIDERS = [
+  "auto",
+  "tavily",
+  "brave",
+  "firecrawl",
+  "wikipedia_ddg",
+] as const;
+
+export type SearchProviderPreference = (typeof VALID_SEARCH_PROVIDERS)[number];
+
 export function getSetting(key: string): string | null {
-  const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;
+  const row = db
+    .prepare("SELECT value FROM settings WHERE key = ?")
+    .get(key) as { value: string } | undefined;
   return row ? row.value : null;
 }
 
 export function setSetting(key: string, value: string): void {
-  db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  db.prepare(
+    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).run(key, value);
 }
 
-// Model alias resolution to handle deprecated or renamed OpenRouter models
+// Model alias resolution to handle deprecated or unavailable OpenRouter models
 const MODEL_ALIASES: Record<string, string> = {
-  "stealth/union-alpha": "unbiased/pareto",
+  "stealth/union-alpha": "openrouter/free",
+  "unbiased/pareto": "openrouter/free",
 };
 
 export function resolveModelName(model?: string | null): string {
-  if (!model) return "unbiased/pareto";
+  if (!model || !model.trim()) return DEFAULT_PRIMARY_MODEL;
   const trimmed = model.trim();
   return MODEL_ALIASES[trimmed] || trimmed;
 }
@@ -33,16 +50,17 @@ export function getFallbackModels(): string[] {
   const raw = getSetting("openrouter_fallback_models");
   if (!raw) return [...DEFAULT_FALLBACK_MODELS];
   try {
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed.map((m) => resolveModelName(String(m))).filter(Boolean);
+      const cleaned = parsed.map((m) => resolveModelName(String(m))).filter(Boolean);
+      if (cleaned.length > 0) return Array.from(new Set(cleaned));
     }
   } catch {
     const parts = raw
       .split(/[\n,]+/)
       .map((s) => resolveModelName(s.trim()))
       .filter(Boolean);
-    if (parts.length > 0) return parts;
+    if (parts.length > 0) return Array.from(new Set(parts));
   }
   return [...DEFAULT_FALLBACK_MODELS];
 }
@@ -91,21 +109,31 @@ export function setFirecrawlApiKey(key: string): void {
   setSetting("firecrawl_api_key", key.trim());
 }
 
-export function getSearchProviderPreference(): string {
+export function getSearchProviderPreference(): SearchProviderPreference {
   const dbPref = getSetting("search_provider_preference");
-  return (dbPref || process.env.SEARCH_PROVIDER || "auto").trim();
+  const normalized = (dbPref || process.env.SEARCH_PROVIDER || "auto").trim().toLowerCase();
+  if ((VALID_SEARCH_PROVIDERS as readonly string[]).includes(normalized)) {
+    return normalized as SearchProviderPreference;
+  }
+  return "auto";
 }
 
 export function setSearchProviderPreference(pref: string): void {
-  setSetting("search_provider_preference", pref.trim().toLowerCase());
+  const normalized = pref.trim().toLowerCase();
+  const valid: SearchProviderPreference = (VALID_SEARCH_PROVIDERS as readonly string[]).includes(
+    normalized
+  )
+    ? (normalized as SearchProviderPreference)
+    : "auto";
+  setSetting("search_provider_preference", valid);
 }
 
 export function getOpenRouterConfig() {
   const dbApiKey = getSetting("openrouter_api_key");
   const dbModel = getSetting("openrouter_model");
 
-  const apiKey = dbApiKey || process.env.OPENROUTER_API_KEY || "";
-  const rawModel = dbModel || process.env.OPENROUTER_MODEL || "unbiased/pareto";
+  const apiKey = (dbApiKey || process.env.OPENROUTER_API_KEY || "").trim();
+  const rawModel = dbModel || process.env.OPENROUTER_MODEL || DEFAULT_PRIMARY_MODEL;
   const resolvedModel = resolveModelName(rawModel);
 
   // Auto-migrate persisted deprecated model in DB if necessary

@@ -3,22 +3,39 @@ import Link from "next/link";
 import { ArrowLeft, Search } from "lucide-react";
 import BrowseExplorer, { TopicItem } from "@/components/BrowseExplorer";
 
+export const dynamic = "force-dynamic";
+
+interface BrowseTopicRow {
+  slug: string;
+  display_name: string;
+  last_updated: string;
+  latest_research: string | null;
+}
+
 export default async function BrowsePage() {
-  const topics = db.prepare(`
+  const topics = db
+    .prepare(
+      `
     SELECT t.slug, t.display_name, MAX(d.created_at) as last_updated,
-      (SELECT r.research_json FROM research_data r WHERE r.topic_id = t.id ORDER BY r.created_at DESC LIMIT 1) as latest_research
+      (SELECT r.research_json FROM research_data r WHERE r.topic_id = t.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) as latest_research
     FROM topics t
     JOIN dashboards d ON d.topic_id = t.id
+    WHERE t.id > 0
     GROUP BY t.id
-    ORDER BY last_updated DESC
-  `).all() as any[];
+    ORDER BY last_updated DESC, MAX(d.id) DESC
+  `
+    )
+    .all() as BrowseTopicRow[];
 
   const preparedTopics: TopicItem[] = topics.map((t) => {
     let category = "General Knowledge";
     let overview = "";
     if (t.latest_research) {
       try {
-        const parsed = JSON.parse(t.latest_research);
+        const parsed = JSON.parse(t.latest_research) as {
+          category?: string;
+          overview?: string;
+        };
         category = parsed.category || "General Knowledge";
         overview = parsed.overview || "";
       } catch {}

@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import Link from "next/link";
 import { Search, ArrowRight, BookOpen, Layers } from "lucide-react";
+import { formatUtcDate } from "@/lib/clientUtils";
 
 export interface TopicItem {
   slug: string;
@@ -140,7 +141,7 @@ export default function BrowseExplorer({ initialTopics }: { initialTopics: Topic
 
                 <div className="flex items-center justify-between mt-auto pt-3 border-t border-[var(--color-rule)]/40">
                   <span className="font-mono text-[11px] text-[var(--color-ink)]/50">
-                    {new Date(topic.last_updated).toLocaleDateString()}
+                    {formatUtcDate(topic.last_updated)}
                   </span>
                   <span className="font-sans text-xs font-bold text-[var(--color-primary)] flex items-center gap-1 group-hover:translate-x-1 transition-transform">
                     View Dashboard <ArrowRight className="w-3.5 h-3.5" />

@@ -1,3 +1,5 @@
+import DOMPurify from "isomorphic-dompurify";
+
 /**
  * Deterministic, resilient visual dashboard generator.
  * Produces a high-quality, responsive HTML/CSS dashboard for ANY topic
@@ -6,8 +8,192 @@
  * and topic-native schemas.
  */
 
+export interface LegacyStage {
+  stage?: string;
+  description?: string;
+  duration_days?: number | string;
+}
+
+export interface LegacyPest {
+  pest?: string;
+  treatment?: string;
+  name?: string;
+  management?: string;
+  symptoms?: string;
+}
+
+export interface DashboardInputData {
+  topic_name?: string;
+  crop_name?: string;
+  category?: string;
+  overview?: string;
+  difficulty_level?: string;
+  metrics_heading?: string;
+  key_metrics?: Array<{
+    label: string;
+    value: string;
+    description?: string;
+    trend?: string;
+  }>;
+  concepts_heading?: string;
+  core_concepts?: Array<{
+    title: string;
+    description: string;
+    takeaway?: string;
+  }>;
+  chart_title?: string;
+  chart_type?: string;
+  chart_items?: Array<{
+    label: string;
+    value: number;
+    unit?: string;
+    annotation?: string;
+  }>;
+  timeline_heading?: string;
+  timeline_or_process?: Array<{
+    step?: number;
+    title: string;
+    description: string;
+    time_or_era?: string;
+  }>;
+  comparison_heading?: string;
+  comparative_analysis?: {
+    best_case_title?: string;
+    best_case_or_advantages: string;
+    worst_case_title?: string;
+    worst_case_or_challenges: string;
+    tradeoffs_summary: string;
+  };
+  table_heading?: string;
+  table_columns?: [string, string, string] | string[];
+  table_rows?: Array<{
+    col1: string;
+    col2: string;
+    col3: string;
+  }>;
+  practical_guide_or_solutions?: Array<{
+    challenge_or_area: string;
+    solution_or_remedy: string;
+    details?: string;
+  }>;
+  context_heading?: string;
+  context_cards?: Array<{
+    label: string;
+    value: string;
+    description: string;
+  }>;
+  time_to_learn_or_maintain?: {
+    individual_hours?: string;
+    team_or_intensive_hours?: string;
+    single_person?: string;
+    double_person?: string;
+    curve_summary?: string;
+  };
+  maintenance_hours_per_acre?: {
+    individual_hours?: string;
+    team_or_intensive_hours?: string;
+    single_person?: string;
+    double_person?: string;
+    curve_summary?: string;
+  };
+  risks_and_pitfalls?: string[];
+  risks?: string[];
+  future_outlook_or_initiatives?: string[];
+  government_schemes?: string[];
+  sources?: Array<{
+    title: string;
+    url: string;
+  }>;
+  // Legacy agricultural fields
+  days_to_harvest?: number | string;
+  expected_yield_per_acre?: string;
+  cost_per_acre?: string;
+  profit_margin_estimate?: string;
+  cultivation_stages?: LegacyStage[];
+  natural_pesticides?: LegacyPest[];
+  pests_and_diseases?: LegacyPest[];
+  historical_performance?: {
+    best_performance_year_stats?: string;
+    worst_performance_year_stats?: string;
+  };
+  notes?: string;
+}
+
+/**
+ * Shared HTML/SVG sanitizer for all generated dashboard fragments.
+ */
+export function sanitizeDashboardHtml(rawHtml: string): string {
+  return DOMPurify.sanitize(rawHtml, {
+    FORCE_BODY: true,
+    ADD_TAGS: [
+      "style",
+      "svg",
+      "path",
+      "rect",
+      "circle",
+      "text",
+      "line",
+      "g",
+      "polygon",
+      "polyline",
+      "linearGradient",
+      "radialGradient",
+      "stop",
+      "defs",
+    ],
+    ADD_ATTR: [
+      "stroke",
+      "fill",
+      "viewBox",
+      "d",
+      "x",
+      "y",
+      "width",
+      "height",
+      "cx",
+      "cy",
+      "r",
+      "stroke-width",
+      "stroke-linecap",
+      "stroke-linejoin",
+      "stroke-dasharray",
+      "text-anchor",
+      "font-size",
+      "font-weight",
+      "font-family",
+      "opacity",
+      "rx",
+      "ry",
+      "target",
+      "rel",
+      "href",
+      "id",
+      "x1",
+      "y1",
+      "x2",
+      "y2",
+      "offset",
+      "stop-color",
+      "stop-opacity",
+    ],
+  });
+}
+
+export function sanitizeExternalUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function generateDeterministicDashboard(
-  data: any,
+  data: DashboardInputData,
   designTokens?: string
 ): string {
   const topic = data.topic_name || data.crop_name || "Topic Overview";
@@ -23,85 +209,103 @@ export function generateDeterministicDashboard(
   const contextHeading = data.context_heading || "⏱️ Operational Scale & Resource Demands";
   const chartTitle = data.chart_title || "Comparative Metrics & Quantitative Benchmark";
 
-  const keyMetrics: Array<{ label: string; value: string; description?: string; trend?: string }> =
+  const legacyMetrics: Array<{ label: string; value: string; description?: string }> = [];
+  if (data.days_to_harvest) {
+    legacyMetrics.push({
+      label: "Cycle / Duration",
+      value: `${data.days_to_harvest} Days`,
+      description: "Full growth cycle",
+    });
+  }
+  if (data.expected_yield_per_acre) {
+    legacyMetrics.push({
+      label: "Expected Yield",
+      value: data.expected_yield_per_acre,
+      description: "Per acre benchmark",
+    });
+  }
+  if (data.cost_per_acre) {
+    legacyMetrics.push({
+      label: "Estimated Cost",
+      value: data.cost_per_acre,
+      description: "Capital required",
+    });
+  }
+  if (data.profit_margin_estimate) {
+    legacyMetrics.push({
+      label: "Profit Potential",
+      value: data.profit_margin_estimate,
+      description: "Net margin estimate",
+    });
+  }
+
+  const keyMetrics =
     Array.isArray(data.key_metrics) && data.key_metrics.length > 0
       ? data.key_metrics
-      : [
-          data.days_to_harvest
-            ? { label: "Cycle / Duration", value: `${data.days_to_harvest} Days`, description: "Full growth cycle" }
-            : null,
-          data.expected_yield_per_acre
-            ? { label: "Expected Yield", value: data.expected_yield_per_acre, description: "Per acre benchmark" }
-            : null,
-          data.cost_per_acre
-            ? { label: "Estimated Cost", value: data.cost_per_acre, description: "Capital required" }
-            : null,
-          data.profit_margin_estimate
-            ? { label: "Profit Potential", value: data.profit_margin_estimate, description: "Net margin estimate" }
-            : null,
-        ].filter(Boolean) as any;
+      : legacyMetrics;
 
-  const chartItems: Array<{ label: string; value: number; unit?: string; annotation?: string }> =
-    Array.isArray(data.chart_items) && data.chart_items.length > 0
-      ? data.chart_items
-      : [];
+  const chartItems =
+    Array.isArray(data.chart_items) && data.chart_items.length > 0 ? data.chart_items : [];
 
-  const coreConcepts: Array<{ title: string; description: string; takeaway?: string }> =
+  const coreConcepts =
     Array.isArray(data.core_concepts) && data.core_concepts.length > 0
       ? data.core_concepts
-      : (Array.isArray(data.cultivation_stages)
-          ? data.cultivation_stages.map((s: any) => ({
-              title: s.stage || "Stage",
-              description: s.description || "",
-              takeaway: s.duration_days ? `Duration: ${s.duration_days} days` : undefined,
-            }))
-          : []);
+      : Array.isArray(data.cultivation_stages)
+      ? data.cultivation_stages.map((s) => ({
+          title: s.stage || "Stage",
+          description: s.description || "",
+          takeaway: s.duration_days ? `Duration: ${s.duration_days} days` : undefined,
+        }))
+      : [];
 
-  const timeline: Array<{ step?: number; title: string; description: string; time_or_era?: string }> =
+  const timeline =
     Array.isArray(data.timeline_or_process) && data.timeline_or_process.length > 0
       ? data.timeline_or_process
-      : (Array.isArray(data.cultivation_stages)
-          ? data.cultivation_stages.map((s: any, idx: number) => ({
-              step: idx + 1,
-              title: s.stage || `Phase ${idx + 1}`,
-              description: s.description || "",
-              time_or_era: s.duration_days ? `${s.duration_days} days` : `Step ${idx + 1}`,
-            }))
-          : []);
+      : Array.isArray(data.cultivation_stages)
+      ? data.cultivation_stages.map((s, idx) => ({
+          step: idx + 1,
+          title: s.stage || `Phase ${idx + 1}`,
+          description: s.description || "",
+          time_or_era: s.duration_days ? `${s.duration_days} days` : `Step ${idx + 1}`,
+        }))
+      : [];
 
   const comparative = data.comparative_analysis || {
     best_case_title: "🌟 Optimal Scenario & Key Advantages",
     best_case_or_advantages:
-      data.historical_performance?.best_performance_year_stats || "High productivity and optimal outcomes under favorable conditions.",
+      data.historical_performance?.best_performance_year_stats ||
+      "High productivity and optimal outcomes under favorable conditions.",
     worst_case_title: "⚠️ High-Risk Scenario & Known Pitfalls",
     worst_case_or_challenges:
-      data.historical_performance?.worst_performance_year_stats || "Potential volatility and supply/yield disruption under stress.",
-    tradeoffs_summary: data.notes || "Balanced management and monitoring ensure consistent results.",
+      data.historical_performance?.worst_performance_year_stats ||
+      "Potential volatility and supply/yield disruption under stress.",
+    tradeoffs_summary:
+      data.notes || "Balanced management and monitoring ensure consistent results.",
   };
 
   const tableColumns: [string, string, string] =
     Array.isArray(data.table_columns) && data.table_columns.length === 3
-      ? (data.table_columns as [string, string, string])
+      ? [String(data.table_columns[0]), String(data.table_columns[1]), String(data.table_columns[2])]
       : ["Challenge / Area", "Recommended Solution / Action", "Notes / Details"];
 
-  const practicalGuides: Array<{ challenge_or_area: string; solution_or_remedy: string; details?: string }> =
+  const practicalGuides =
     Array.isArray(data.practical_guide_or_solutions) && data.practical_guide_or_solutions.length > 0
       ? data.practical_guide_or_solutions
-      : (Array.isArray(data.natural_pesticides) && data.natural_pesticides.length > 0
-          ? data.natural_pesticides.map((p: any) => ({
-              challenge_or_area: p.pest || "Pest / Challenge",
-              solution_or_remedy: p.treatment || "Remedy / Solution",
-              details: "Recommended natural practice",
-            }))
-          : (Array.isArray(data.pests_and_diseases)
-              ? data.pests_and_diseases.map((p: any) => ({
-                  challenge_or_area: p.name || "Risk Factor",
-                  solution_or_remedy: p.management || "Mitigation Strategy",
-                  details: p.symptoms ? `Symptoms: ${p.symptoms}` : "",
-                }))
-              : []));
+      : Array.isArray(data.natural_pesticides) && data.natural_pesticides.length > 0
+      ? data.natural_pesticides.map((p) => ({
+          challenge_or_area: p.pest || "Pest / Challenge",
+          solution_or_remedy: p.treatment || "Remedy / Solution",
+          details: "Recommended natural practice",
+        }))
+      : Array.isArray(data.pests_and_diseases)
+      ? data.pests_and_diseases.map((p) => ({
+          challenge_or_area: p.name || "Risk Factor",
+          solution_or_remedy: p.management || "Mitigation Strategy",
+          details: p.symptoms ? `Symptoms: ${p.symptoms}` : "",
+        }))
+      : [];
 
-  const tableRows: Array<{ col1: string; col2: string; col3: string }> =
+  const tableRows =
     Array.isArray(data.table_rows) && data.table_rows.length > 0
       ? data.table_rows
       : practicalGuides.map((g) => ({
@@ -110,37 +314,57 @@ export function generateDeterministicDashboard(
           col3: g.details || "Effective practice",
         }));
 
-  const timeAllocation = data.time_to_learn_or_maintain || data.maintenance_hours_per_acre || {
-    individual_hours: "Standard individual allocation",
-    team_or_intensive_hours: "Coordinated team allocation",
-    curve_summary: "Manageable with structured planning.",
-  };
+  const timeAllocation = data.time_to_learn_or_maintain ||
+    data.maintenance_hours_per_acre || {
+      individual_hours: "Standard individual allocation",
+      team_or_intensive_hours: "Coordinated team allocation",
+      curve_summary: "Manageable with structured planning.",
+    };
 
-  const contextCards: Array<{ label: string; value: string; description: string }> =
+  const contextCards =
     Array.isArray(data.context_cards) && data.context_cards.length > 0
       ? data.context_cards
       : [
           {
             label: "Individual / Single Person",
-            value: timeAllocation.individual_hours || timeAllocation.single_person || "Standard effort",
+            value:
+              timeAllocation.individual_hours ||
+              timeAllocation.single_person ||
+              "Standard effort",
             description: "Required focus hours and hands-on maintenance.",
           },
           {
             label: "Team / Scaled Operations",
-            value: timeAllocation.team_or_intensive_hours || timeAllocation.double_person || "Team coordination",
+            value:
+              timeAllocation.team_or_intensive_hours ||
+              timeAllocation.double_person ||
+              "Team coordination",
             description: "Collaborative or multi-person throughput allocation.",
           },
         ];
 
-  const risks: string[] = Array.isArray(data.risks_and_pitfalls)
+  const risks = Array.isArray(data.risks_and_pitfalls)
     ? data.risks_and_pitfalls
-    : (Array.isArray(data.risks) ? data.risks : []);
+    : Array.isArray(data.risks)
+    ? data.risks
+    : [];
 
-  const futureOutlook: string[] = Array.isArray(data.future_outlook_or_initiatives)
+  const futureOutlook = Array.isArray(data.future_outlook_or_initiatives)
     ? data.future_outlook_or_initiatives
-    : (Array.isArray(data.government_schemes) ? data.government_schemes : []);
+    : Array.isArray(data.government_schemes)
+    ? data.government_schemes
+    : [];
 
-  const sources: Array<{ title: string; url: string }> = Array.isArray(data.sources) ? data.sources : [];
+  const validSources = (Array.isArray(data.sources) ? data.sources : [])
+    .map((s) => {
+      const safeUrl = sanitizeExternalUrl(s?.url);
+      if (!safeUrl) return null;
+      return {
+        title: s?.title || safeUrl,
+        url: safeUrl,
+      };
+    })
+    .filter((s): s is { title: string; url: string } => s !== null);
 
   const defaultTokens = `
 :root {
@@ -164,8 +388,8 @@ export function generateDeterministicDashboard(
   --color-ink: #f8fafc;
   --color-primary: #10b981;
   --color-primary-dark: #34d399;
-  --color-secondary: #3b82f6;
-  --color-accent: #f59e0b;
+  --color-secondary: #60a5fa;
+  --color-accent: #fbbf24;
   --color-alert: #f87171;
   --color-rule: #334155;
 }
@@ -278,10 +502,11 @@ ${designTokens || defaultTokens}
 
 .metric-value {
   font-family: var(--font-ibm-plex-mono, monospace);
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 800;
   color: var(--color-primary);
   margin-bottom: 6px;
+  overflow-wrap: break-word;
 }
 
 .metric-desc {
@@ -652,18 +877,18 @@ ${designTokens || defaultTokens}
 
   <!-- Verified Sources & Citations -->
   ${
-    sources.length > 0
+    validSources.length > 0
       ? `
   <div class="section-heading">
     <span>🔗 Verified Information Sources & References</span>
   </div>
   <div class="sources-list">
-    ${sources
+    ${validSources
       .map(
         (s) => `
       <a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" class="source-chip">
         <span>↗</span>
-        <span>${escapeHtml(s.title || s.url)}</span>
+        <span>${escapeHtml(s.title)}</span>
       </a>
     `
       )
@@ -678,37 +903,57 @@ ${designTokens || defaultTokens}
 
 /**
  * Renders an authentic proportional SVG horizontal comparison chart.
- * Uses real mathematical scaling calibrated to the maximum metric value.
+ * Automatically handles homogeneous scales vs mixed-unit outliers so bars
+ * are never crushed to unreadable slivers.
  */
 function renderSvgChart(
   chartTitle: string,
   chartItems: Array<{ label: string; value: number; unit?: string; annotation?: string }>,
-  fallbackMetrics: Array<{ label: string; value: string }>
+  fallbackMetrics: Array<{ label: string; value: string; description?: string }>
 ): string {
-  let items = chartItems && chartItems.length > 0 ? chartItems : [];
+  let items = chartItems && chartItems.length > 0 ? [...chartItems] : [];
 
-  // If no structured chart items, derive from keyMetrics
+  // Derive cleanly from quantitative fallbackMetrics if chart_items omitted
   if (items.length === 0 && fallbackMetrics.length > 0) {
-    items = fallbackMetrics.slice(0, 5).map((m, idx) => {
-      const match = m.value.match(/(\d+(?:\.\d+)?)/);
-      const parsed = match ? parseFloat(match[1]) : 75 + (idx % 3) * 10;
-      const cleanUnit = m.value.replace(/[\d\.\-\s]+/g, " ").trim().slice(0, 10);
-      return {
-        label: m.label,
-        value: parsed,
-        unit: cleanUnit || undefined,
-        annotation: m.value,
-      };
-    });
+    items = fallbackMetrics
+      .map((m) => {
+        // Avoid treating SoC model identifiers (e.g. Snapdragon 778G) as scalar quantities
+        if (/(?:snapdragon|dimensity|exynos|ryzen|intel|rtx|gtx|m\d)\s*\d+/i.test(m.value)) {
+          return null;
+        }
+        const match = m.value.match(/(\d+(?:,\d+)*(?:\.\d+)?)\s*(%|Hz|mAh|W|MP|GB|TB|kW|MW|km|tons?|tonnes?|ha|hectares?|days?|hours?|years?|fps|million|billion|crore)?/i);
+        if (!match) return null;
+        const parsed = parseFloat(match[1].replace(/,/g, ""));
+        if (isNaN(parsed) || parsed <= 0) return null;
+        const unit = (match[2] || "").trim();
+        return {
+          label: m.label,
+          value: parsed,
+          unit: unit || undefined,
+          annotation: m.value,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null)
+      .slice(0, 5);
   }
 
   if (items.length === 0) return "";
 
-  const numericValues = items.map((it) => {
+  const rawValues = items.map((it) => {
     const val = typeof it.value === "number" ? it.value : parseFloat(String(it.value));
     return isNaN(val) || val <= 0 ? 1 : val;
   });
-  const maxVal = Math.max(...numericValues, 1);
+
+  const minRaw = Math.min(...rawValues);
+  const maxRaw = Math.max(...rawValues, 1);
+  const distinctUnits = new Set(items.map((it) => (it.unit || "").toLowerCase().trim()).filter(Boolean));
+  const useLogCompression = distinctUnits.size > 1 && maxRaw / Math.max(minRaw, 0.01) > 25;
+
+  // Use log10 compression for bar width only if mixing incompatible scales like 48 MP vs 5000 mAh
+  const scaleValues = useLogCompression
+    ? rawValues.map((v) => Math.log10(v + 1))
+    : rawValues;
+  const maxScale = Math.max(...scaleValues, 1);
 
   const rowHeight = 56;
   const topPadding = 30;
@@ -733,7 +978,7 @@ function renderSvgChart(
         <span>${escapeHtml(chartTitle)}</span>
       </div>
       <div style="font-size: 11px; text-transform: uppercase; font-weight: 700; opacity: 0.6; letter-spacing: 0.05em;">
-        Proportional Value Distribution
+        ${useLogCompression ? "Multi-Unit Comparative Scale" : "Proportional Value Distribution"}
       </div>
     </div>
     
@@ -765,10 +1010,10 @@ function renderSvgChart(
       ${items
         .map((it, idx) => {
           const yBase = topPadding + idx * rowHeight;
-          const val = numericValues[idx];
-          const barWidth = Math.max(14, (val / maxVal) * barMaxWidth);
+          const raw = rawValues[idx];
+          const barWidth = Math.max(20, (scaleValues[idx] / maxScale) * barMaxWidth);
           const gradId = `chartGrad${idx % barColors.length}`;
-          const formattedVal = val >= 1000 ? val.toLocaleString() : String(val);
+          const formattedVal = raw >= 1000 ? raw.toLocaleString() : String(raw);
           const displayVal = it.unit ? `${formattedVal} ${it.unit}` : formattedVal;
 
           return `
@@ -807,17 +1052,15 @@ function renderSvgChart(
       <!-- Bottom baseline axis -->
       <line x1="${barStartX}" y1="${totalHeight - 24}" x2="${barStartX + barMaxWidth}" y2="${totalHeight - 24}" stroke="var(--color-rule)" stroke-width="1.5" />
       <text x="${barStartX}" y="${totalHeight - 10}" font-size="10" fill="var(--color-ink)" opacity="0.5">0</text>
-      <text x="${barStartX + barMaxWidth / 2}" y="${totalHeight - 10}" font-size="10" text-anchor="middle" fill="var(--color-ink)" opacity="0.5">50%</text>
+      <text x="${barStartX + barMaxWidth / 2}" y="${totalHeight - 10}" font-size="10" text-anchor="middle" fill="var(--color-ink)" opacity="0.5">${useLogCompression ? "Mid" : "50% of Peak"}</text>
       <text x="${barStartX + barMaxWidth}" y="${totalHeight - 10}" font-size="10" text-anchor="end" fill="var(--color-ink)" opacity="0.5">Peak (Max)</text>
     </svg>
   </div>
   `;
 }
 
-function escapeHtml(str: any): string {
-  if (typeof str !== "string") {
-    str = String(str || "");
-  }
+function escapeHtml(value: unknown): string {
+  const str = typeof value === "string" ? value : String(value ?? "");
   return str
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

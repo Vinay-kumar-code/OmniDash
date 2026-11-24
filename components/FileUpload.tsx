@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Upload, FileText, CheckCircle, AlertCircle, X } from "lucide-react";
+import { Upload, FileText, AlertCircle, X } from "lucide-react";
 
 export default function FileUpload({ onUploadComplete }: { onUploadComplete: (id: number | null) => void }) {
   const [file, setFile] = useState<File | null>(null);
@@ -30,14 +30,14 @@ export default function FileUpload({ onUploadComplete }: { onUploadComplete: (id
         body: formData,
       });
       const text = await res.text();
-      let data: any = {};
+      let data: { fileId?: number; error?: string } = {};
       try {
-        data = JSON.parse(text);
+        data = JSON.parse(text) as { fileId?: number; error?: string };
       } catch {
         data = { error: `Upload error (${res.status})` };
       }
 
-      if (res.ok) {
+      if (res.ok && data.fileId) {
         setStatus("success");
         onUploadComplete(data.fileId);
       } else {
@@ -45,7 +45,7 @@ export default function FileUpload({ onUploadComplete }: { onUploadComplete: (id
         setMessage(data.error || "Upload failed");
         setFile(null);
       }
-    } catch (err) {
+    } catch {
       setStatus("error");
       setMessage("Upload failed");
       setFile(null);
@@ -61,42 +61,59 @@ export default function FileUpload({ onUploadComplete }: { onUploadComplete: (id
 
   return (
     <div className="w-full max-w-xl mx-auto">
-      <div className={`border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center relative transition-all duration-300 ${status === 'success' ? 'border-[var(--color-primary)] bg-[var(--color-primary)]/5' : 'border-[var(--color-rule)] bg-[var(--color-bg)] hover:border-[var(--color-secondary)] hover:bg-[var(--color-secondary)]/5'}`}>
+      <div
+        className={`border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center relative transition-all duration-300 ${
+          status === "success"
+            ? "border-[var(--color-primary)] bg-[var(--color-primary)]/5"
+            : "border-[var(--color-rule)] bg-[var(--color-bg)] hover:border-[var(--color-secondary)] hover:bg-[var(--color-secondary)]/5"
+        }`}
+      >
         <input
           type="file"
-          accept=".pdf,.docx,.txt,.md,.csv,.json"
+          accept=".pdf,.docx,.txt,.md,.csv,.tsv,.json"
           onChange={handleFileChange}
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-default"
           disabled={status === "uploading" || status === "success"}
         />
-        
+
         {status === "idle" && (
           <div className="text-center pointer-events-none">
-            <div className="w-12 h-12 rounded-full bg-white shadow-sm flex items-center justify-center mx-auto mb-4">
+            <div className="w-12 h-12 rounded-full bg-[var(--color-surface)] border border-[var(--color-rule)] shadow-sm flex items-center justify-center mx-auto mb-4">
               <Upload className="w-6 h-6 text-[var(--color-secondary)]" />
             </div>
             <p className="font-sans text-[var(--color-ink)]/80 text-sm">
-              <span className="font-bold text-[var(--color-secondary)]">Upload a PDF, DOCX, TXT, or CSV</span> to ground the research.
+              <span className="font-bold text-[var(--color-secondary)]">
+                Upload a PDF, DOCX, TXT, or CSV
+              </span>{" "}
+              to ground the research.
             </p>
           </div>
         )}
 
         {status === "uploading" && (
           <div className="text-center pointer-events-none animate-pulse">
-            <div className="w-12 h-12 rounded-full bg-white shadow-sm flex items-center justify-center mx-auto mb-4">
+            <div className="w-12 h-12 rounded-full bg-[var(--color-surface)] border border-[var(--color-rule)] shadow-sm flex items-center justify-center mx-auto mb-4">
               <Upload className="w-6 h-6 text-[var(--color-primary)]" />
             </div>
-            <p className="font-sans text-[var(--color-primary)] text-sm font-medium">Extracting text...</p>
+            <p className="font-sans text-[var(--color-primary)] text-sm font-medium">
+              Extracting text...
+            </p>
           </div>
         )}
 
         {status === "success" && file && (
           <div className="flex items-center gap-4 w-full justify-between z-10">
-            <div className="flex items-center gap-3 overflow-hidden bg-white px-4 py-2 rounded-xl shadow-sm border border-[var(--color-primary)]/20 flex-1">
+            <div className="flex items-center gap-3 overflow-hidden bg-[var(--color-surface)] px-4 py-2 rounded-xl shadow-sm border border-[var(--color-primary)]/20 flex-1">
               <FileText className="w-5 h-5 text-[var(--color-primary)] shrink-0" />
-              <span className="font-mono text-sm truncate font-medium text-[var(--color-ink)]">{file.name}</span>
+              <span className="font-mono text-sm truncate font-medium text-[var(--color-ink)]">
+                {file.name}
+              </span>
             </div>
-            <button onClick={clearFile} className="p-2 hover:bg-[var(--color-alert)]/10 rounded-full cursor-pointer transition-colors group">
+            <button
+              type="button"
+              onClick={clearFile}
+              className="p-2 hover:bg-[var(--color-alert)]/10 rounded-full cursor-pointer transition-colors group"
+            >
               <X className="w-5 h-5 text-[var(--color-ink)]/40 group-hover:text-[var(--color-alert)]" />
             </button>
           </div>
