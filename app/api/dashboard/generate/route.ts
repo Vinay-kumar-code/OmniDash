@@ -253,13 +253,14 @@ Return ONLY valid JSON:
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json().catch(() => ({}))) as {
-      researchId?: unknown;
-      topicId?: unknown;
-    };
-    const { researchId, topicId } = body;
-    if (!researchId || typeof topicId !== "string" || !topicId.trim()) {
-      return NextResponse.json({ error: "Missing researchId or topicId" }, { status: 400 });
+    const body: unknown = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Send a JSON object." }, { status: 400 });
+    }
+    const { researchId, topicId } = body as { researchId?: unknown; topicId?: unknown };
+    if (typeof researchId !== "number" || !Number.isSafeInteger(researchId) ||
+        researchId < 1 || typeof topicId !== "string" || !topicId.trim()) {
+      return NextResponse.json({ error: "Invalid researchId or topicId" }, { status: 400 });
     }
 
     const researchRow = db
@@ -274,6 +275,9 @@ export async function POST(req: NextRequest) {
       .get(topicId.trim()) as TopicRow | undefined;
     if (!topicRow) {
       return NextResponse.json({ error: "Topic not found" }, { status: 404 });
+    }
+    if (researchRow.topic_id !== topicRow.id) {
+      return NextResponse.json({ error: "Research does not belong to this topic." }, { status: 400 });
     }
 
     let parsedResearch: DashboardInputData;
@@ -302,8 +306,8 @@ export async function POST(req: NextRequest) {
     let dashboardId: number;
     if (existing) {
       db.prepare(
-        "UPDATE dashboards SET html_content = ?, version = version + 1, created_at = CURRENT_TIMESTAMP WHERE id = ?"
-      ).run(cleanHtml, existing.id);
+        "UPDATE dashboards SET topic_id = ?, html_content = ?, version = version + 1, created_at = CURRENT_TIMESTAMP WHERE id = ?"
+      ).run(topicRow.id, cleanHtml, existing.id);
       dashboardId = existing.id;
     } else {
       const insertDash = db.prepare(`

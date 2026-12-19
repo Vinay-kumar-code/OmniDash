@@ -1,88 +1,50 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
 import db from "@/lib/db";
 import { getOpenRouterConfig } from "@/lib/settings";
+import { getOrCreateTopic } from "@/lib/topics";
 import { executeResearchSwarm } from "@/lib/agents/researchSwarm";
 
 export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
-interface TopicRow {
-  id: number;
-  slug: string;
-  display_name: string;
-}
-
 interface UploadedFileRow {
   extracted_text: string | null;
 }
 
-function createTopicSlug(topic: string): string {
-  const normalized = topic
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/\+/g, "-plus")
-    .replace(/#/g, "-sharp");
-
-  let slug = normalized
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-
-  if (!slug || slug === "dummy") {
-    const hash = crypto.createHash("sha256").update(topic).digest("hex").slice(0, 10);
-    slug = `topic-${hash}`;
-  }
-
-  return slug;
-}
-
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json().catch(() => ({}))) as {
+    const body: unknown = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Send a JSON object." }, { status: 400 });
+    }
+
+    const { topic, fileId, fastTrack } = body as {
       topic?: unknown;
       fileId?: unknown;
       fastTrack?: unknown;
     };
-    const { topic, fileId, fastTrack } = body;
 
     if (typeof topic !== "string" || !topic.trim()) {
       return NextResponse.json({ error: "Topic is required" }, { status: 400 });
     }
+    if (fastTrack !== undefined && typeof fastTrack !== "boolean") {
+      return NextResponse.json({ error: "fastTrack must be a boolean." }, { status: 400 });
+    }
+    if (fileId != null && (typeof fileId !== "number" || !Number.isSafeInteger(fileId) || fileId < 1)) {
+      return NextResponse.json({ error: "Invalid file ID. Please upload the document again." }, { status: 400 });
+    }
 
     const trimmedTopic = topic.trim();
-    const slug = createTopicSlug(trimmedTopic);
-
-    // Check if topic exists in DB (ignore internal dummy placeholder topic id <= 0)
-    let topicRow = db
-      .prepare("SELECT id, slug, display_name FROM topics WHERE slug = ? AND id > 0")
-      .get(slug) as TopicRow | undefined;
-
-    if (!topicRow) {
-      const insert = db.prepare("INSERT INTO topics (slug, display_name) VALUES (?, ?)");
-      const info = insert.run(slug, trimmedTopic);
-      topicRow = {
-        id: Number(info.lastInsertRowid),
-        slug,
-        display_name: trimmedTopic,
-      };
+    const uploaded =
+      typeof fileId === "number"
+        ? (db.prepare("SELECT extracted_text FROM uploaded_files WHERE id = ?").get(fileId) as
+            UploadedFileRow | undefined)
+        : null;
+    if (uploaded === undefined) {
+      return NextResponse.json({ error: "Document not found. Please upload it again." }, { status: 404 });
     }
 
-    let fileText = "";
-    const parsedFileId =
-      typeof fileId === "number" && Number.isInteger(fileId) && fileId > 0 ? fileId : null;
-    if (parsedFileId !== null) {
-      const fileRow = db
-        .prepare("SELECT extracted_text FROM uploaded_files WHERE id = ?")
-        .get(parsedFileId) as UploadedFileRow | undefined;
-      if (fileRow) {
-        fileText = fileRow.extracted_text || "";
-        db.prepare("UPDATE uploaded_files SET topic_id = ? WHERE id = ?").run(
-          topicRow.id,
-          parsedFileId
-        );
-      }
-    }
+    const fileText = uploaded?.extracted_text || "";
 
     const {
       apiKey,
@@ -94,7 +56,13 @@ export async function POST(req: NextRequest) {
       searchProvider,
     } = getOpenRouterConfig();
 
-    const isFastTrack = Boolean(fastTrack);
+    const isFastTrack = fastTrack === true;
+    if (isFastTrack && fileText) {
+      return NextResponse.json(
+        { error: "Fast-track cannot use an uploaded document. Retry research or remove the document." },
+        { status: 400 }
+      );
+    }
     if (!apiKey && !isFastTrack) {
       return NextResponse.json(
         { error: "OpenRouter API Key is missing. Please set your key in Settings." },
@@ -118,20 +86,30 @@ export async function POST(req: NextRequest) {
       isFastTrack
     );
 
+    if (fileText && !swarmResult.modelUsed) {
+      return NextResponse.json(
+        { error: "The research model was unavailable. Retry or select a different model to use your document." },
+        { status: 503 }
+      );
+    }
+
     const finalResearchJson = JSON.stringify(swarmResult.data);
 
-    const insertResearch = db.prepare(`
-      INSERT INTO research_data (topic_id, research_json, uploaded_file_summary) 
-      VALUES (?, ?, ?)
-    `);
-    const info = insertResearch.run(
-      topicRow.id,
-      finalResearchJson,
-      fileText ? "Included Context" : null
-    );
+    const saveResearch = db.transaction(() => {
+      const topicRow = getOrCreateTopic(db, trimmedTopic);
+      if (typeof fileId === "number") {
+        db.prepare("UPDATE uploaded_files SET topic_id = ? WHERE id = ?").run(topicRow.id, fileId);
+      }
+      const info = db.prepare(`
+        INSERT INTO research_data (topic_id, research_json, uploaded_file_summary)
+        VALUES (?, ?, ?)
+      `).run(topicRow.id, finalResearchJson, fileText ? "Included Context" : null);
+      return { researchId: Number(info.lastInsertRowid), slug: topicRow.slug };
+    });
+    const { researchId, slug } = saveResearch.immediate();
 
     return NextResponse.json({
-      researchId: Number(info.lastInsertRowid),
+      researchId,
       slug,
       topic: trimmedTopic,
       agents: swarmResult.agents,

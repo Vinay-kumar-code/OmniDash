@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test tests/topics.test.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",

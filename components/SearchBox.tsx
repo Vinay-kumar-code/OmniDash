@@ -188,6 +188,7 @@ export default function SearchBox({ fileId, topic, onTopicChange }: SearchBoxPro
           <div className="absolute inset-0 bg-gradient-to-r from-[var(--color-primary)] via-[var(--color-secondary)] to-[var(--color-accent)] rounded-2xl blur-md opacity-25 group-hover:opacity-40 transition duration-500"></div>
           <input
             type="text"
+            aria-label="Research topic"
             value={topic}
             onChange={(e) => onTopicChange(e.target.value)}
             placeholder="Research any topic (e.g. Vinayaka Chaviti, Quantum Computing, CRISPR)..."

@@ -11,6 +11,8 @@ export default function FileUpload({ onUploadComplete }: { onUploadComplete: (id
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
     if (!selectedFile) return;
+    // Retrying must work even when the user chooses the same file again.
+    e.currentTarget.value = "";
 
     if (selectedFile.size > 15 * 1024 * 1024) {
       setStatus("error");
@@ -70,6 +72,7 @@ export default function FileUpload({ onUploadComplete }: { onUploadComplete: (id
       >
         <input
           type="file"
+          aria-label="Upload a research document"
           accept=".pdf,.docx,.txt,.md,.csv,.tsv,.json"
           onChange={handleFileChange}
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-default"
@@ -111,6 +114,7 @@ export default function FileUpload({ onUploadComplete }: { onUploadComplete: (id
             </div>
             <button
               type="button"
+              aria-label="Remove uploaded document"
               onClick={clearFile}
               className="p-2 hover:bg-[var(--color-alert)]/10 rounded-full cursor-pointer transition-colors group"
             >

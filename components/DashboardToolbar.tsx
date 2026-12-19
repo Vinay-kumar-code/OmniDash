@@ -20,9 +20,12 @@ export default function DashboardToolbar({ displayName, slug }: DashboardToolbar
   const handleCopyLink = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
+      setErrorMsg(null);
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
-    } catch {}
+    } catch {
+      setErrorMsg("Could not copy the link. You can copy it from the address bar.");
+    }
   };
 
   const handlePrint = () => {
@@ -79,7 +82,6 @@ export default function DashboardToolbar({ displayName, slug }: DashboardToolbar
       }
 
       router.refresh();
-      window.location.reload();
     } catch (err: unknown) {
       console.error("Failed to regenerate dashboard:", err);
       setErrorMsg(getClientErrorMessage(err, "Failed to regenerate dashboard."));

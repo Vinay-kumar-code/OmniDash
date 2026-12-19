@@ -2,21 +2,21 @@
 
 **OmniDash AI** is a full-stack, data-driven visual intelligence platform that conducts deep research and dynamically renders interactive dashboards for **any topic**—spanning Science, Technology, Agriculture, History, Finance, Medicine, and Engineering.
 
-Powered by Next.js 15 (App Router), TypeScript, Tailwind CSS, SQLite, and OpenRouter LLMs, it features a **zero-failure deterministic visual engine** guaranteeing rich charts, KPIs, and structured intelligence across any AI model.
+Powered by Next.js 16 (App Router), TypeScript, Tailwind CSS, SQLite, and OpenRouter LLMs, it renders structured research with a deterministic visual engine. Verify any important claims against the linked sources.
 
 ---
 
 ## ✨ Features
 
 - 🌐 **Universal Knowledge Coverage**: Research and generate structured intelligence on any subject (e.g., Quantum Computing, Tomato Cultivation, CRISPR, Roman Republic, Stock Valuation, Nuclear Fusion).
-- 🛡️ **Zero-Failure Visual Engine**:
+- 🛡️ **Deterministic Visual Engine**:
   - Multi-stage HTML parser that strips reasoning traces (`<think>...</think>`) and conversational preambles.
-  - Automatic fallback to an integrated, responsive SVG template generator if an AI model outputs malformed HTML or times out.
+  - Responsive dashboards rendered from structured research, with a web-only research fallback when no document is attached.
 - 📄 **Document-Grounded Research**: Upload reference PDF (`unpdf`) or Word DOCX (`mammoth`) documents to contextualize topic research with personal or domain-specific data.
-- 🔒 **Enterprise-Grade API Security & Masking**:
+- 🔒 **Server-side API Key Storage & Masking**:
   - API keys are stored server-side in SQLite and are never exposed in client bundles.
   - Settings UI returns masked keys (`sk-or-v1-••••••••42b1`).
-  - All AI-generated dashboard HTML is strictly sanitized with `DOMPurify` to eliminate XSS risks.
+  - Dashboard output is sanitized with `DOMPurify` before it is saved and displayed.
 - ⚙️ **In-App Dynamic Model Configuration**: Seamlessly switch between free models (e.g. `meta-llama/llama-3.3-70b-instruct:free`, `deepseek/deepseek-r1:free`) and premium models (`anthropic/claude-3.5-sonnet`) directly within the app without restarting the server.
 - 🌓 **Synchronized Light & Dark Mode**: Native theme switching synchronized between the main application and nested dashboard iframe containers.
 
@@ -26,7 +26,7 @@ Powered by Next.js 15 (App Router), TypeScript, Tailwind CSS, SQLite, and OpenRo
 
 | Layer | Technology |
 |---|---|
-| **Framework** | [Next.js 15+ (App Router)](https://nextjs.org/) |
+| **Framework** | [Next.js 16 (App Router)](https://nextjs.org/) |
 | **Language** | [TypeScript](https://www.typescriptlang.org/) |
 | **Styling** | [Tailwind CSS v4](https://tailwindcss.com/) & CSS Variables |
 | **Database** | [SQLite3 (`better-sqlite3`)](https://github.com/WiseLibs/better-sqlite3) with WAL Mode |
@@ -76,7 +76,7 @@ OmniDash/
 ## 🚀 Quick Start Guide
 
 ### Prerequisites
-- **Node.js**: `v20.16.0` or higher (Node 22 LTS recommended)
+- **Node.js**: Node 22.18 or newer
 - **Package Manager**: `npm` (v10+)
 - **OpenRouter API Key**: Obtain a key from [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys).
 
@@ -107,6 +107,10 @@ OPENROUTER_MODEL=meta-llama/llama-3.3-70b-instruct:free
 
 ---
 
+Run this app locally or behind authentication on a trusted network. Dashboard history, uploaded context and settings share one server-side database; the app has no per-user accounts.
+
+When a document is attached, an available research model is required. Web-only fallback does not read uploaded context.
+
 ### 3. Run Development Server
 ```bash
 npm run dev
@@ -120,6 +124,12 @@ Open **[http://localhost:3000](http://localhost:3000)** in your browser.
 npm run build
 npm run start
 ```
+
+---
+
+### Regression tests
+
+Run `npm test` to verify topic URL handling against an in-memory SQLite database. Tests do not need provider keys.
 
 ---
 
